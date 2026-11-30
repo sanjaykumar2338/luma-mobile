@@ -1,9 +1,13 @@
 # LUMA final production Android QA
 
-**Test window:** 28-30 November 2026  
-**Device:** Samsung SM-E225F, Android 13, physical device over ADB  
-**Backend:** `https://lumaword.app`  
-**Account:** designated signed-in production test account; credentials omitted  
+**Test window:** 28-30 November 2026
+
+**Device:** Samsung SM-E225F, Android 13, physical device over ADB
+
+**Backend:** `https://lumaword.app`
+
+**Account:** designated signed-in production test account; credentials omitted
+
 **Mobile commit:** `3971ed8eda9b598081343e6f5da9e875f7e66b03`
 
 ## Release recommendation
