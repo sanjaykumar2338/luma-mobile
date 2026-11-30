@@ -1310,6 +1310,7 @@ class _SermonStudyShellState extends State<SermonStudyShell> {
   Timer? journalTimer;
   bool messagesBusy = true;
   bool asking = false;
+  bool devotionalBusy = false;
   bool journalSaved = false;
   bool nextStepSaved = false;
   String? messagesError;
@@ -1396,6 +1397,32 @@ class _SermonStudyShellState extends State<SermonStudyShell> {
       if (mounted) showError(context, error);
     } finally {
       if (mounted) setState(() => asking = false);
+    }
+  }
+
+  Future<void> createDevotional() async {
+    if (devotionalBusy) return;
+    setState(() => devotionalBusy = true);
+    try {
+      final response = await widget.api.request(
+          '/sermons/${widget.sermon.id}/devotional',
+          method: 'POST',
+          auth: true);
+      final data = dataOf(response);
+      if (data is! Map) {
+        throw const ApiException('The devotional response was invalid.');
+      }
+      if (!mounted) return;
+      await Navigator.push(
+          context,
+          MaterialPageRoute(
+              builder: (_) => DevotionalDetail(
+                  devotional:
+                      Devotional.fromJson(data.cast<String, dynamic>()))));
+    } on ApiException catch (error) {
+      if (mounted) showError(context, error);
+    } finally {
+      if (mounted) setState(() => devotionalBusy = false);
     }
   }
 
@@ -1501,6 +1528,11 @@ class _SermonStudyShellState extends State<SermonStudyShell> {
         const Text('Key points will appear when processing is complete.'),
       ...keyPointWidgets(),
       const SizedBox(height: 18),
+      LumaAccentButton(
+          label:
+              devotionalBusy ? 'Creating devotional...' : 'Create devotional',
+          onPressed: devotionalBusy ? null : createDevotional),
+      const SizedBox(height: 24),
       const LumaEyebrow('Ask LUMA'),
       if (messagesBusy) const LinearProgressIndicator(),
       if (messagesError != null)
@@ -2419,6 +2451,7 @@ class _BibleReaderState extends State<BibleReader> {
           busy = false;
           loadError = null;
         });
+        if (requestedBook != null) await read();
       }
     } catch (value) {
       if (mounted) {
@@ -2607,6 +2640,8 @@ class _BibleReaderState extends State<BibleReader> {
                                       setState(() => chapter = value ?? 1))),
                           const SizedBox(width: 12),
                           FilledButton(
+                              style: FilledButton.styleFrom(
+                                  minimumSize: const Size(96, 56)),
                               onPressed: book == null || busy ? null : read,
                               child: const Text('Read'))
                         ]),
@@ -2892,8 +2927,10 @@ class MoreHub extends StatelessWidget {
             leading: const Icon(Icons.auto_awesome_outlined),
             title: const Text('Sermon Companion'),
             subtitle: const Text('Capture, reflect and remember Sunday'),
-            onTap: () => Navigator.push(context,
-                MaterialPageRoute(builder: (_) => SermonCompanionHub(api: api)))),
+            onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                    builder: (_) => SermonCompanionHub(api: api)))),
         ListTile(
             leading: const Icon(Icons.person_outline),
             title: const Text('Account and settings'),
@@ -3225,6 +3262,7 @@ class ReadingPlanDetail extends StatefulWidget {
 class _ReadingPlanDetailState extends State<ReadingPlanDetail> {
   late int? enrollmentId = widget.plan.enrollmentId;
   late final completed = <int>{...widget.plan.completedDayIds};
+  final expandedDayIds = <int>{};
   bool busy = false;
   Future<void> enroll() async {
     setState(() => busy = true);
@@ -3303,6 +3341,8 @@ class _ReadingPlanDetailState extends State<ReadingPlanDetail> {
               .map(ReadingAssignment.fromJson)
               .where((assignment) => assignment.reference.isNotEmpty)
               .toList();
+          final showAssignments = !widget.plan.completeCanon ||
+              (id != null && expandedDayIds.contains(id));
           return Card(
               margin: const EdgeInsets.only(bottom: 12),
               child: Padding(
@@ -3318,7 +3358,21 @@ class _ReadingPlanDetailState extends State<ReadingPlanDetail> {
                                 : (value) => toggle(day, value ?? false),
                             title: Text(
                                 'Day ${day['day_number'] ?? ''}: ${day['title'] ?? ''}')),
-                        if (assignments.isNotEmpty)
+                        if (widget.plan.completeCanon &&
+                            id != null &&
+                            assignments.isNotEmpty)
+                          TextButton.icon(
+                              onPressed: () => setState(() {
+                                    if (!expandedDayIds.remove(id)) {
+                                      expandedDayIds.add(id);
+                                    }
+                                  }),
+                              icon: Icon(showAssignments
+                                  ? Icons.expand_less
+                                  : Icons.expand_more),
+                              label: Text(
+                                  '${showAssignments ? 'Hide' : 'Show'} ${assignments.length} readings')),
+                        if (assignments.isNotEmpty && showAssignments)
                           ...assignments.map((assignment) => Align(
                               alignment: Alignment.centerLeft,
                               child: TextButton.icon(
@@ -3336,7 +3390,7 @@ class _ReadingPlanDetailState extends State<ReadingPlanDetail> {
                                   icon: const Icon(Icons.menu_book_outlined),
                                   label: Text(
                                       '${assignment.reference} • ${assignment.translation}'))))
-                        else if (day['scripture_reference'] != null)
+                        else if (assignments.isEmpty && day['scripture_reference'] != null)
                           Text('${day['scripture_reference']}')
                       ])));
         })
@@ -3795,8 +3849,8 @@ class _AccountSettingsState extends State<AccountSettings> {
             title: const Text('Sermon Companion reminders'),
             value: notifications.sermonCompanionReminders,
             onChanged: notifications.enabled
-                ? (value) => setState(() => notifications = notifications
-                    .copyWith(sermonCompanionReminders: value))
+                ? (value) => setState(() => notifications =
+                    notifications.copyWith(sermonCompanionReminders: value))
                 : null),
         SwitchListTile(
             title: const Text('Sermon Companion midweek check-ins'),

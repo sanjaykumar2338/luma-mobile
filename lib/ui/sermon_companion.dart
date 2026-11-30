@@ -155,6 +155,8 @@ class _SermonCompanionEditorState extends State<SermonCompanionEditor> {
       TextEditingController(text: widget.initial?.personalNotes ?? '');
   late final references = TextEditingController(
       text: widget.initial?.scriptureReferences.join(', ') ?? '');
+  late final takeaways = TextEditingController(
+      text: widget.initial?.keyTakeaways.join('\n') ?? '');
   late final confirmed =
       TextEditingController(text: widget.initial?.confirmedNotes ?? '');
   final picker = ImagePicker();
@@ -175,6 +177,7 @@ class _SermonCompanionEditorState extends State<SermonCompanionEditor> {
       youtube,
       notes,
       references,
+      takeaways,
       confirmed
     ]) {
       c.dispose();
@@ -250,6 +253,11 @@ class _SermonCompanionEditorState extends State<SermonCompanionEditor> {
           .map((e) => e.trim())
           .where((e) => e.isNotEmpty)
           .toList();
+      final keyTakeaways = takeaways.text
+          .split('\n')
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .toList();
       var saved = widget.initial == null
           ? await service.create(
               title: title.text,
@@ -258,7 +266,8 @@ class _SermonCompanionEditorState extends State<SermonCompanionEditor> {
               sermonDate: date.text,
               youtubeUrl: youtube.text,
               personalNotes: notes.text,
-              scriptureReferences: scriptureReferences)
+              scriptureReferences: scriptureReferences,
+              keyTakeaways: keyTakeaways)
           : await service.update(widget.initial!.id, {
               'title': title.text.trim(),
               'speaker': speaker.text.trim(),
@@ -267,6 +276,7 @@ class _SermonCompanionEditorState extends State<SermonCompanionEditor> {
               'youtube_url': youtube.text.trim(),
               'personal_notes': notes.text,
               'scripture_references': scriptureReferences,
+              'key_takeaways': keyTakeaways,
               'confirmed_notes': confirmed.text
             });
       for (final image in images) {
@@ -314,7 +324,9 @@ class _SermonCompanionEditorState extends State<SermonCompanionEditor> {
       field('Scripture references', references,
           hint: 'James 1:22, Matthew 7:24'),
       field('Optional YouTube link', youtube),
-      field('Personal notes', notes, maxLines: 6)
+      field('Personal notes', notes, maxLines: 6),
+      field('Key takeaways', takeaways,
+          maxLines: 3, hint: 'One takeaway per line')
     ];
     if (mode == 1) {
       children.addAll([
@@ -399,6 +411,7 @@ class _SermonCompanionDetailState extends State<SermonCompanionDetail> {
   late final String journalKey;
   Timer? autosave;
   String journalState = 'Not started';
+  int? journalEntryId;
   List<SermonCompanionDay> days = [];
   List<SermonCompanionMemoryCard> memory = [];
   int? selectedPlanId;
@@ -433,6 +446,7 @@ class _SermonCompanionDetailState extends State<SermonCompanionDetail> {
             journal.text = existing.content;
             journal.addListener(scheduleSave);
             journalState = 'Saved';
+            journalEntryId = existing.id;
           }
           memory = cards;
         });
@@ -474,15 +488,55 @@ class _SermonCompanionDetailState extends State<SermonCompanionDetail> {
   Future<void> saveJournal() async {
     setState(() => journalState = 'Saving…');
     try {
-      await service.saveJournal(companion.id,
+      final saved = await service.saveJournal(companion.id,
           entryType: 'reflection',
           content: journal.text,
           clientKey: journalKey);
-      if (mounted) setState(() => journalState = 'Saved');
+      if (mounted) {
+        setState(() {
+          journalEntryId = saved.id;
+          journalState = 'Saved';
+        });
+      }
     } catch (_) {
       if (mounted) {
         setState(() => journalState = 'Save failed — retry by editing');
       }
+    }
+  }
+
+  Future<void> deleteJournal() async {
+    final entryId = journalEntryId;
+    if (entryId == null) return;
+    final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+                title: const Text('Delete journal entry?'),
+                content: const Text(
+                    'This reflection will be removed from your account.'),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(context, false),
+                      child: const Text('Cancel')),
+                  FilledButton(
+                      onPressed: () => Navigator.pop(context, true),
+                      child: const Text('Delete'))
+                ]));
+    if (confirmed != true || !mounted) return;
+    autosave?.cancel();
+    try {
+      await service.deleteJournal(entryId);
+      if (mounted) {
+        setState(() {
+          journal.removeListener(scheduleSave);
+          journal.clear();
+          journal.addListener(scheduleSave);
+          journalEntryId = null;
+          journalState = 'Deleted';
+        });
+      }
+    } catch (e) {
+      if (mounted) companionError(context, e);
     }
   }
 
@@ -752,7 +806,15 @@ class _SermonCompanionDetailState extends State<SermonCompanionDetail> {
                       const SizedBox(height: 6),
                       Text(journalState,
                           style:
-                              const TextStyle(color: lumaMuted2, fontSize: 12))
+                              const TextStyle(color: lumaMuted2, fontSize: 12)),
+                      if (journalEntryId != null)
+                        Align(
+                            alignment: Alignment.centerRight,
+                            child: TextButton(
+                                onPressed: deleteJournal,
+                                style: TextButton.styleFrom(
+                                    foregroundColor: lumaLime),
+                                child: const Text('Delete entry')))
                     ])),
                 const SizedBox(height: 20),
                 recapView(),

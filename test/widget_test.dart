@@ -1,7 +1,13 @@
 // ignore_for_file: deprecated_member_use
 
+import 'dart:convert';
+
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:luma_mobile/core/api_client.dart';
 import 'package:luma_mobile/main.dart';
 import 'package:luma_mobile/ui/luma_design.dart';
 
@@ -71,5 +77,44 @@ void main() {
     expect(sermonProcessingLabel('transcribing'), 'Transcribing');
     expect(sermonProcessingLabel('processing'), 'Processing');
     expect(sermonProcessingLabel('failed'), 'Failed');
+  });
+
+  testWidgets('Bible reader renders the book list and assigned chapter',
+      (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final api = ApiClient(
+        client: MockClient((request) async => http.Response(
+            jsonEncode(request.url.path.endsWith('/chapters/1')
+                ? {
+                    'data': {
+                      'reference': 'Genesis 1:1',
+                      'text':
+                          'In the beginning, God created the heavens and the earth.',
+                      'verses': [
+                        {
+                          'number': 1,
+                          'text':
+                              'In the beginning, God created the heavens and the earth.'
+                        }
+                      ]
+                    }
+                  }
+                : {
+                    'data': [
+                      {'id': 'genesis', 'name': 'Genesis', 'chapter_count': 50},
+                      {'id': 'exodus', 'name': 'Exodus', 'chapter_count': 40}
+                    ]
+                  }),
+            200)));
+    await tester.pumpWidget(MaterialApp(
+        theme: lumaTheme(),
+        home:
+            BibleReader(api: api, initialBook: 'genesis', initialChapter: 1)));
+    await tester.pumpAndSettle();
+    expect(find.text('Bible reader'), findsOneWidget);
+    expect(find.text('Genesis'), findsOneWidget);
+    expect(find.text('Chapter 1'), findsOneWidget);
+    expect(find.textContaining('In the beginning'), findsWidgets);
+    expect(tester.takeException(), isNull);
   });
 }
