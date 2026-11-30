@@ -48,4 +48,15 @@ void main() {
     expect(entry.clientKey, 'companion-4-reflection');
     expect(day.completed, isTrue);
   });
+
+  test('reads generated plan progress from the production resource', () {
+    final plan = SermonCompanionPlan.fromJson({
+      'id': 11,
+      'days_count': 5,
+      'status': 'completed',
+      'progress': {'completed_days': [21], 'completion_percentage': 20},
+    });
+    expect(plan.completedDays, [21]);
+    expect(plan.daysCount, 5);
+  });
 }

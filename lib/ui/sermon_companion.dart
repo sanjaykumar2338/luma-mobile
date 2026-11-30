@@ -3,9 +3,11 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:record/record.dart';
 import '../core/api_client.dart';
+import '../core/recording_quality.dart';
 import '../core/sermon_companion_api.dart';
 import '../core/sermon_companion_models.dart';
 import 'luma_design.dart';
@@ -161,14 +163,43 @@ class _SermonCompanionEditorState extends State<SermonCompanionEditor> {
       TextEditingController(text: widget.initial?.confirmedNotes ?? '');
   final picker = ImagePicker();
   final recorder = AudioRecorder();
+  final previewChannel = const MethodChannel('luma/audio_preview');
   final images = <XFile>[];
   String? audioPath;
+  int? savedCompanionId;
+  StreamSubscription<Amplitude>? amplitudeSubscription;
+  Timer? durationTimer;
+  RecordingQuality? recordingQuality;
+  Duration recordingDuration = Duration.zero;
+  double levelDb = -100;
   var mode = 0;
   var recording = false;
   var paused = false;
+  var playing = false;
+  var previewed = false;
+  var ownRecording = false;
+  var quietAccepted = false;
+  var recordingOperation = false;
   var busy = false;
   @override
+  void initState() {
+    super.initState();
+    previewChannel.setMethodCallHandler((call) async {
+      if (call.method == 'completed' && mounted) {
+        setState(() {
+          playing = false;
+          previewed = true;
+        });
+      }
+    });
+  }
+
+  @override
   void dispose() {
+    durationTimer?.cancel();
+    amplitudeSubscription?.cancel();
+    previewChannel.setMethodCallHandler(null);
+    previewChannel.invokeMethod<void>('stop');
     for (final c in [
       title,
       speaker,
@@ -200,51 +231,199 @@ class _SermonCompanionEditorState extends State<SermonCompanionEditor> {
   Future<void> pickAudio() async {
     final result = await FilePicker.platform.pickFiles(type: FileType.audio);
     if (mounted && result?.files.single.path != null) {
-      setState(() => audioPath = result!.files.single.path);
+      await stopPreview();
+      if (ownRecording && audioPath != null) {
+        final previous = File(audioPath!);
+        if (await previous.exists()) await previous.delete();
+      }
+      final path = result!.files.single.path!;
+      RecordingQuality? quality;
+      if (path.toLowerCase().endsWith('.wav')) {
+        quality = inspectPcmWav(await File(path).readAsBytes());
+      }
+      setState(() {
+        audioPath = path;
+        ownRecording = false;
+        previewed = false;
+        recordingQuality = quality;
+        recordingDuration = Duration.zero;
+        quietAccepted = false;
+      });
     }
   }
 
   Future<void> toggleRecording() async {
+    if (recordingOperation || busy) return;
+    recordingOperation = true;
     try {
       if (recording) {
         final path = await recorder.stop();
+        durationTimer?.cancel();
+        await amplitudeSubscription?.cancel();
+        RecordingQuality? quality;
+        if (path != null) {
+          quality = inspectPcmWav(await File(path).readAsBytes());
+        }
         if (mounted) {
           setState(() {
             audioPath = path;
             recording = false;
             paused = false;
+            levelDb = -100;
+            recordingQuality = quality;
+            previewed = false;
+            ownRecording = true;
+            quietAccepted = false;
           });
         }
         return;
       }
       if (!await recorder.hasPermission()) {
         if (mounted) {
-          companionError(context, 'Microphone permission is required.');
+          companionError(context,
+              'Allow microphone access in Android settings to record a sermon.');
         }
         return;
+      }
+      await stopPreview();
+      if (ownRecording && audioPath != null) {
+        final previous = File(audioPath!);
+        if (await previous.exists()) await previous.delete();
       }
       final path =
           '${Directory.systemTemp.path}/luma-companion-${DateTime.now().millisecondsSinceEpoch}.wav';
       await recorder.start(
           const RecordConfig(
-              encoder: AudioEncoder.wav, sampleRate: 16000, numChannels: 1),
+              encoder: AudioEncoder.wav,
+              sampleRate: 16000,
+              numChannels: 1,
+              androidConfig:
+                  AndroidRecordConfig(audioSource: AndroidAudioSource.mic)),
           path: path);
       if (mounted) {
         setState(() {
           audioPath = path;
           recording = true;
           paused = false;
+          recordingDuration = Duration.zero;
+          recordingQuality = null;
+          previewed = false;
+          ownRecording = true;
+          quietAccepted = false;
         });
       }
+      durationTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (mounted && recording && !paused) {
+          setState(() => recordingDuration += const Duration(seconds: 1));
+        }
+      });
+      amplitudeSubscription = recorder
+          .onAmplitudeChanged(const Duration(milliseconds: 250))
+          .listen((value) {
+        if (mounted && recording && !paused) {
+          setState(() => levelDb = value.current);
+        }
+      });
     } catch (e) {
       if (mounted) companionError(context, e);
+    } finally {
+      recordingOperation = false;
     }
   }
 
+  Future<void> togglePause() async {
+    try {
+      if (paused) {
+        await recorder.resume();
+      } else {
+        await recorder.pause();
+      }
+      if (mounted) setState(() => paused = !paused);
+    } catch (_) {
+      if (mounted) companionError(context, 'Could not change recording state.');
+    }
+  }
+
+  Future<void> stopPreview() async {
+    if (!playing) return;
+    await previewChannel.invokeMethod<void>('stop');
+    if (mounted) setState(() => playing = false);
+  }
+
+  Future<void> togglePreview() async {
+    if (playing) {
+      await stopPreview();
+      return;
+    }
+    final path = audioPath;
+    if (path == null) return;
+    try {
+      await previewChannel.invokeMethod<void>('play', {'path': path});
+      if (mounted) setState(() => playing = true);
+    } on PlatformException {
+      if (mounted) {
+        companionError(context,
+            'This audio could not be played. Choose another file or record again.');
+      }
+    }
+  }
+
+  Future<void> deleteAudio() async {
+    await stopPreview();
+    final path = audioPath;
+    if (ownRecording && path != null) {
+      final file = File(path);
+      if (await file.exists()) await file.delete();
+    }
+    if (mounted) {
+      setState(() {
+        audioPath = null;
+        ownRecording = false;
+        recordingQuality = null;
+        recordingDuration = Duration.zero;
+        previewed = false;
+        quietAccepted = false;
+      });
+    }
+  }
+
+  String get durationLabel {
+    final duration = recording
+        ? recordingDuration
+        : (recordingQuality?.duration ?? recordingDuration);
+    return '${duration.inMinutes.toString().padLeft(2, '0')}:${(duration.inSeconds % 60).toString().padLeft(2, '0')}';
+  }
+
   Future<void> save() async {
+    if (busy) return;
     if (title.text.trim().isEmpty) {
       companionError(context, 'Add a sermon title first.');
       return;
+    }
+    if (audioPath != null && !previewed) {
+      companionError(context, 'Play the full recording before uploading it.');
+      return;
+    }
+    if (audioPath != null &&
+        recordingQuality?.appearsQuiet == true &&
+        !quietAccepted) {
+      final proceed = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+                title: const Text('Recording sounds very quiet'),
+                content: const Text(
+                    'Listen to the preview. If speech is hard to hear, record again closer to the microphone.'),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(context, false),
+                      child: const Text('Record again')),
+                  FilledButton(
+                      onPressed: () => Navigator.pop(context, true),
+                      child: const Text('Upload anyway')),
+                ],
+              ));
+      if (proceed != true || !mounted) return;
+      quietAccepted = true;
     }
     setState(() => busy = true);
     try {
@@ -258,7 +437,8 @@ class _SermonCompanionEditorState extends State<SermonCompanionEditor> {
           .map((e) => e.trim())
           .where((e) => e.isNotEmpty)
           .toList();
-      var saved = widget.initial == null
+      final existingId = widget.initial?.id ?? savedCompanionId;
+      var saved = existingId == null
           ? await service.create(
               title: title.text,
               speaker: speaker.text,
@@ -268,7 +448,7 @@ class _SermonCompanionEditorState extends State<SermonCompanionEditor> {
               personalNotes: notes.text,
               scriptureReferences: scriptureReferences,
               keyTakeaways: keyTakeaways)
-          : await service.update(widget.initial!.id, {
+          : await service.update(existingId, {
               'title': title.text.trim(),
               'speaker': speaker.text.trim(),
               'church_name': church.text.trim(),
@@ -279,11 +459,20 @@ class _SermonCompanionEditorState extends State<SermonCompanionEditor> {
               'key_takeaways': keyTakeaways,
               'confirmed_notes': confirmed.text
             });
-      for (final image in images) {
+      savedCompanionId = saved.id;
+      for (final image in List<XFile>.of(images)) {
         saved = await service.upload(saved.id, image.path, 'image');
+        images.remove(image);
       }
       if (audioPath != null) {
-        saved = await service.upload(saved.id, audioPath!, 'audio');
+        final uploadedPath = audioPath!;
+        saved = await service.upload(saved.id, uploadedPath, 'audio');
+        audioPath = null;
+        if (ownRecording) {
+          final local = File(uploadedPath);
+          if (await local.exists()) await local.delete();
+          ownRecording = false;
+        }
       }
       if (mounted) Navigator.pop(context, saved);
     } catch (e) {
@@ -352,24 +541,88 @@ class _SermonCompanionEditorState extends State<SermonCompanionEditor> {
     if (mode == 2) {
       children.addAll([
         OutlinedButton.icon(
-            onPressed: recording ? null : pickAudio,
+            onPressed: recording || busy ? null : pickAudio,
             icon: const Icon(Icons.audio_file_outlined),
             label: const Text('Choose audio')),
         OutlinedButton.icon(
-            onPressed: toggleRecording,
+            onPressed: busy || recordingOperation ? null : toggleRecording,
             icon: Icon(recording ? Icons.stop : Icons.mic),
             label: Text(recording ? 'Stop recording' : 'Record sermon')),
         if (recording)
           TextButton(
-              onPressed: () async {
-                if (paused) {
-                  await recorder.resume();
-                } else {
-                  await recorder.pause();
-                }
-                if (mounted) setState(() => paused = !paused);
-              },
-              child: Text(paused ? 'Resume' : 'Pause')),
+              onPressed: togglePause, child: Text(paused ? 'Resume' : 'Pause')),
+        if (recording || audioPath != null)
+          LumaDarkCard(
+              child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const LumaEyebrow('Recording check', dark: true),
+              const SizedBox(height: 10),
+              Text(
+                  '${recording ? (paused ? 'Paused' : 'Recording') : 'Ready to review'} · $durationLabel',
+                  style: const TextStyle(
+                      color: lumaCream,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700)),
+              const SizedBox(height: 12),
+              if (recording) ...[
+                const Text('Microphone level',
+                    style: TextStyle(color: lumaCream)),
+                const SizedBox(height: 6),
+                LinearProgressIndicator(
+                    value: paused ? 0 : ((levelDb + 60) / 60).clamp(0.0, 1.0),
+                    backgroundColor: lumaCard2,
+                    color: lumaLime),
+                const SizedBox(height: 6),
+                Text(paused ? 'Paused' : '${levelDb.toStringAsFixed(0)} dBFS',
+                    style: const TextStyle(color: lumaMuted2)),
+              ],
+              if (!recording && audioPath != null) ...[
+                if (recordingQuality != null)
+                  Text(
+                      'Average ${recordingQuality!.rmsDb.toStringAsFixed(0)} dBFS · Peak ${recordingQuality!.peakDb.toStringAsFixed(0)} dBFS',
+                      style: const TextStyle(color: lumaMuted2)),
+                if (recordingQuality?.appearsQuiet == true)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 8),
+                    child: Text(
+                        'This recording appears very quiet. Listen before uploading, or record again closer to the microphone.',
+                        style: TextStyle(color: lumaLime)),
+                  ),
+                const SizedBox(height: 8),
+                Wrap(spacing: 8, children: [
+                  TextButton.icon(
+                    onPressed: busy ? null : togglePreview,
+                    icon: Icon(playing ? Icons.stop : Icons.play_arrow),
+                    label: Text(playing ? 'Stop playback' : 'Play recording'),
+                    style: TextButton.styleFrom(foregroundColor: lumaLime),
+                  ),
+                  TextButton.icon(
+                    onPressed: busy ? null : deleteAudio,
+                    icon: const Icon(Icons.delete_outline),
+                    label: const Text('Delete audio'),
+                    style: TextButton.styleFrom(foregroundColor: lumaCream),
+                  ),
+                  TextButton.icon(
+                    onPressed: busy
+                        ? null
+                        : () async {
+                            await deleteAudio();
+                            await toggleRecording();
+                          },
+                    icon: const Icon(Icons.refresh),
+                    label: const Text('Record again'),
+                    style: TextButton.styleFrom(foregroundColor: lumaCream),
+                  ),
+                ]),
+                Text(
+                    previewed
+                        ? 'Playback checked'
+                        : 'Play the full recording before upload',
+                    style: const TextStyle(color: lumaMuted2)),
+              ],
+            ],
+          )),
         if (audioPath != null && !recording)
           const Text('Audio ready for private upload',
               style: TextStyle(color: lumaMuted))
@@ -435,12 +688,14 @@ class _SermonCompanionDetailState extends State<SermonCompanionDetail> {
 
   Future<void> load() async {
     try {
+      final latest = await service.detail(companion.id);
       final entries = await service.journal(companion.id);
       final existing =
           entries.where((e) => e.clientKey == journalKey).firstOrNull;
       final cards = await service.memoryCards(companion.id);
       if (mounted) {
         setState(() {
+          companion = latest;
           if (existing != null) {
             journal.removeListener(scheduleSave);
             journal.text = existing.content;
@@ -589,10 +844,11 @@ class _SermonCompanionDetailState extends State<SermonCompanionDetail> {
     }
     final sections = {
       'Main sermon idea': data['main_idea'],
-      'Supporting Scripture': data['supporting_scripture'],
+      'Summary': data['summary'],
+      'Supporting points': data['supporting_points'],
       'Key takeaways': data['key_takeaways'],
-      'Practical applications': data['practical_applications'],
-      'Personal reflections': data['personal_reflections']
+      'Practical applications': data['applications'],
+      'Reflection questions': data['reflection_questions']
     };
     final content = <Widget>[
       const LumaEyebrow('Sunday in One Page', dark: true),
@@ -641,6 +897,8 @@ class _SermonCompanionDetailState extends State<SermonCompanionDetail> {
               title: Text('${p.daysCount}-day devotional plan'),
               subtitle: Text([
                 companionLabel(p.status),
+                if (p.status == 'completed')
+                  '${p.completedDays.length}/${p.daysCount} days complete',
                 if (p.processingError?.isNotEmpty == true) p.processingError!
               ].join(' · ')),
               trailing: const Icon(Icons.chevron_right),
@@ -676,7 +934,14 @@ class _SermonCompanionDetailState extends State<SermonCompanionDetail> {
                               final plan = companion.plans
                                   .where((p) => p.id == selectedPlanId)
                                   .firstOrNull;
-                              if (plan != null) await openPlan(plan);
+                              if (plan != null) {
+                                await openPlan(plan);
+                                final updated =
+                                    await service.detail(companion.id);
+                                if (mounted) {
+                                  setState(() => companion = updated);
+                                }
+                              }
                             } catch (e) {
                               if (mounted) companionError(context, e);
                             }
