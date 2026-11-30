@@ -18,6 +18,13 @@ String companionLabel(String value) => value
     .where((p) => p.isNotEmpty)
     .map((p) => '${p[0].toUpperCase()}${p.substring(1)}')
     .join(' ');
+String? companionAttachmentGuidance(SermonCompanionAttachment attachment) {
+  if (attachment.kind == 'audio' && attachment.status == 'failed') {
+    return 'Transcription could not finish. Make a clear new recording near the microphone or choose another audio file, then preview it before upload.';
+  }
+  return attachment.processingError;
+}
+
 void companionError(BuildContext context, Object error) =>
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(error.toString())));
@@ -980,7 +987,9 @@ class _SermonCompanionDetailState extends State<SermonCompanionDetail> {
       ]);
   Widget sourceView() =>
       Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        if (companion.processingError?.isNotEmpty == true)
+        if (companion.processingError?.isNotEmpty == true &&
+            !companion.attachments.any((attachment) =>
+                attachment.kind == 'audio' && attachment.status == 'failed'))
           Padding(
               padding: const EdgeInsets.only(bottom: 12),
               child: Text(companion.processingError!,
@@ -1003,8 +1012,8 @@ class _SermonCompanionDetailState extends State<SermonCompanionDetail> {
                   subtitle: Text(attachment.originalName),
                   childrenPadding: const EdgeInsets.all(16),
                   children: [
-                if (attachment.processingError?.isNotEmpty == true)
-                  Text(attachment.processingError!,
+                if (companionAttachmentGuidance(attachment)?.isNotEmpty == true)
+                  Text(companionAttachmentGuidance(attachment)!,
                       style: const TextStyle(color: Colors.red)),
                 if (attachment.isUnclear)
                   const Text(

@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:luma_mobile/core/sermon_companion_models.dart';
+import 'package:luma_mobile/ui/sermon_companion.dart';
 
 void main() {
   test('parses queued companion resources without inventing content', () {
@@ -10,10 +11,20 @@ void main() {
       'personal_notes': 'Listen and obey.',
       'scripture_references': ['James 1:22'],
       'attachments': [
-        {'id': 8, 'kind': 'audio', 'original_name': 'sermon.m4a', 'status': 'queued'},
+        {
+          'id': 8,
+          'kind': 'audio',
+          'original_name': 'sermon.m4a',
+          'status': 'queued'
+        },
       ],
       'devotional_plans': [
-        {'id': 9, 'days_count': 5, 'status': 'generating', 'progress': {'completed_days': []}},
+        {
+          'id': 9,
+          'days_count': 5,
+          'status': 'generating',
+          'progress': {'completed_days': []}
+        },
       ],
     });
 
@@ -54,9 +65,24 @@ void main() {
       'id': 11,
       'days_count': 5,
       'status': 'completed',
-      'progress': {'completed_days': [21], 'completion_percentage': 20},
+      'progress': {
+        'completed_days': [21],
+        'completion_percentage': 20
+      },
     });
     expect(plan.completedDays, [21]);
     expect(plan.daysCount, 5);
+  });
+
+  test('failed audio gives a concrete recording recovery step', () {
+    const attachment = SermonCompanionAttachment(
+      id: 9,
+      kind: 'audio',
+      originalName: 'sample.wav',
+      status: 'failed',
+      processingError: 'Attachment processing failed. Please retry.',
+    );
+    expect(companionAttachmentGuidance(attachment),
+        contains('clear new recording'));
   });
 }
