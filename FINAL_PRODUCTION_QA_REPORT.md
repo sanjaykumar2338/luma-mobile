@@ -1,80 +1,79 @@
 # LUMA final production Android QA
 
-**Test window:** 28-30 November 2026
+**Test window:** 28–30 November 2026
 
-**Device:** Samsung SM-E225F, Android 13, physical device over ADB
+**Device:** Samsung SM-E225F, Android 13, physical device
 
 **Backend:** `https://lumaword.app`
 
-**Account:** designated signed-in production test account; credentials omitted
+**Account:** designated production test account; credentials omitted
 
-**Mobile commit:** `3971ed8eda9b598081343e6f5da9e875f7e66b03`
+**Mobile implementation commit:** `e559d285c6f744487365ad72b6ea25c5549101b2` (includes preceding `819d344220286d9f9870ea1e16f26af9e4cbf9c8`)
 
 ## Release recommendation
 
-**FAIL — do not release Sermon Companion as complete.** The Samsung accepted the short photo and audio uploads, but neither produced extracted notes or a transcript. A written-note recap stayed at `Generating Recap`, and both five-day and seven-day plans stayed `Queued` overnight and after app restart. Memory cards and their practice flow could not be exercised. The production worker state was not directly available for inspection, so the cause of the pending jobs remains unconfirmed. The separate sermon-to-devotional request returned `Too Many Attempts.`. Existing Bible Study generation and Ask LUMA did work on the same production account.
+**FAIL — do not declare the full Sermon Companion release ready.** Production now returns actual image extraction, recap, five-day and seven-day devotional content, memory cards, and transcripts for a fresh audible WAV. The memory-card checkbox still marks a card complete without an answer because the backend has no answer-validation endpoint. The fresh transcripts contain recognizable speech but repeated and incorrect words. The separate existing sermon-to-devotional request previously returned `Too Many Attempts.`. A full Scripture/content audit of every generated day and a final-build pause/resume check also remain open.
 
-`PASS` below means observed on the physical Samsung against production. Flutter widget tests are listed separately and are **not** evidence of live AI processing.
+`PASS` below means an observed physical Samsung result against production unless the row says otherwise. The 29 local Flutter tests use synthetic or mocked data and are not counted as live OpenAI verification.
 
 ## Feature results
 
-| Feature | Result | Physical-device observation |
+| Feature | Result | Evidence and limit |
 | --- | --- | --- |
-| Install, launch, production connection | PASS | ARM64 APK versionCode 2004 installed and launched; production-backed content loaded. |
-| Premium designs: Welcome, Today, New Study, Sermon Study, Scripture, Reflect, Plans | PASS | Seven supplied design areas inspected for layout, typography, color, navigation, and scrolling. Qualitative visual review; no pixel-perfect comparison. |
-| Registration | NOT TESTED | No second production account created under the designated-account constraint. |
-| Login, logout, session persistence | PASS | Signed out, signed back into the designated account, and retained the session across app restart. |
-| Profile edit | PASS | Saved a temporary QA name change and restored the original. |
-| Password reset request | PASS | Production UI accepted the request and displayed the generic reset-link confirmation. Email delivery and token completion were not verified. |
-| Written sermon notes | PASS | Created a short James 1:22 note with title, speaker and reference; reopened and edited the saved study. Key-takeaways input is present in the final editor, but a saved takeaway value was not separately rechecked. |
-| Camera capture | PASS | Captured a short non-sensitive physical note using the Samsung camera and attached it to a Companion. |
-| Multiple gallery images, upload, original attachments | PASS | Selected two short test images together; camera image plus both gallery originals appeared on the saved Companion. |
-| Actual OpenAI image extraction | FAIL | Accepted attachments stayed `Queued` / `Extracting Notes` through the overnight observation; no extracted text was returned. |
-| Review/correct extracted notes | BLOCKED | No extraction result existed to review or correct. |
-| Microphone permission, record, pause, resume, stop | PASS | Recorded short user-spoken sample; controls and state transitions were exercised on Samsung. |
-| Recorded audio upload | PASS | WAV upload was accepted by production. |
-| Existing audio-file selection/upload | PASS | Selected a short WAV in Android Files and uploaded it as a separate Companion. |
-| Actual audio transcription | FAIL | Both WAV attachments remained pending; no transcript appeared. |
-| Review/edit transcript | BLOCKED | No transcript was produced. |
-| Sunday in One Page recap | FAIL | Request was accepted but remained `Generating Recap`; main idea, references, takeaways, application, and factual accuracy could not be checked. |
-| Five-day devotional plan | FAIL | Request stayed `Queued`; no generated days to review. |
-| Seven-day devotional plan | FAIL | Request stayed `Queued`; no generated days to review. |
-| Generated devotional Scripture, reading text, reflection, question, application, prayer | BLOCKED | Neither generated plan produced content; no reference or devotional-content validation is claimed. |
-| Generated plan completion tracking and resume | BLOCKED | No generated day existed to complete or reopen. |
-| Journal autosave and restart persistence | PASS | Short entry saved, survived force-stop/relaunch, and remained editable. |
-| Journal edit/delete | PASS | Edited saved entry, confirmed deletion, and observed its removal. |
-| Memory-card generation/practice/progress | BLOCKED | Recap/plan processing did not produce cards. Current backend practice endpoint cannot validate entered answers. |
-| Existing Bible Study: Nehemiah 1 Quick Read | PASS | Live AI response generated and saved with chapter content. |
-| Existing Bible Study: Go Deeper | PASS | Live AI response generated and saved. |
-| Ask LUMA and conversation history | PASS | Submitted a short sermon question, received a new answer, and saw it in the conversation. |
-| Daily devotional display | PASS | Production daily devotional with Scripture and reflection opened; a fresh Today devotional appeared the next day. The backend's generation mechanism was not separately forced. |
-| Sermon-to-devotional generation | FAIL | Button was present and request attempted; production returned `Too Many Attempts.`; no generated devotional verified. |
-| Seven-day and fourteen-day reading plans | PASS | Both plans opened. Seven-day completion changed 2/7 to 3/7 and back, with saved progress displayed. |
-| Bible in 30 Days and assigned Scripture | PASS | Complete-canon metadata displayed 66 books / 1,189 chapters; expanding a day's readings and opening assigned Genesis 1 displayed actual WEB verses. All 1,189 assignments were not individually audited. |
-| Notification preference persistence | PASS | Changed reminders, time to 08:15 and timezone to Asia/Kolkata; values persisted across restart. Restored original on/08:00/UTC preferences. Actual push delivery not tested. |
-| Membership/entitlement labels | PASS | Premium Active and restore option displayed. Purchase, upgrade, cancellation and real restore transaction were not tested. |
-| Loading/error/restart behavior | PASS | Queued/generating states and a production 429 error surfaced in UI; app restarted while jobs were pending. Jobs did not recover to completion. |
-| Crash check | PASS | No `FATAL EXCEPTION` or `E/flutter` in the recent Samsung logcat after final build; earlier Bible reader blank screen was fixed and retested. |
+| Latest ARM64 APK, production connection, launch | PASS | VersionCode 2008 installed; production Today and Companion content loaded after force-stop/relaunch. |
+| Premium Welcome, Today, New Study, Sermon Study, Scripture, Reflect, Plans designs and navigation | PASS | Seven reference areas inspected on Samsung; qualitative layout review, no pixel-perfect diff. Final Today and Companion still render. |
+| Login, logout, session and profile | PASS | Designated account signed out/in, survived restart; temporary profile edit saved and restored during prior device run. |
+| Written notes and key-takeaways editor | PASS | Short James 1:22 study created, edited and reopened. Key-takeaways control is available; its own saved value was not separately checked. |
+| Camera note capture and original image | PASS | Samsung camera captured a physical non-sensitive James 1:22 note; original attachment remained visible. |
+| Multiple gallery images and original attachments | PASS | Two separate short test images selected together and preserved beside the camera image. |
+| Actual OpenAI image extraction | PASS | Three production attachments returned extracted text. Camera text included James 1:22 and “Be doers of the word”; each gallery sample returned its respective short line. |
+| Review and correct extracted notes | PASS | Entered and saved corrected notes on the photo Companion; reopened status and saved text were visible. Original extracted attachment text remained available. |
+| Microphone permission and recording | PASS | Permission was granted on the physical device. Fresh user-spoken WAV recorded through explicit Android microphone source. Denied-permission UI path was not exercised again. |
+| Real-time level and duration | PASS | Final recorder showed a live dBFS meter and running timer; fresh WAV measured 38.72 seconds, 16 kHz mono, 16-bit PCM, 1,239,084 bytes, about −28 dBFS average and −4 dBFS peak. No automatic gain change was applied. |
+| Pause/resume/stop | BLOCKED | Pause/resume/stop passed a prior Samsung run. Fresh successful sample and final build exercised start/stop; a separate final-build pause/resume check awaits the requested live spoken sample. |
+| Playback before upload | PASS | Native in-app playback ran to completion and displayed “Playback checked”; user confirmed speech was clearly audible. Save required full playback. |
+| Delete audio and record-again control | PASS | Selected test audio was deleted from the draft and controls returned to their empty state. Record-again control is visible; its full new-recording transition was not separately exercised. |
+| Quiet-recording warning | BLOCKED | WAV analysis and warning logic passed local synthetic silence/loudness tests. A deliberately silent physical recording was avoided as requested; the warning was not triggered on the clear live sample. |
+| Direct recorded WAV upload and actual transcription | PASS | Production accepted the fresh recording; attachment reached `Awaiting Review` and displayed returned speech text. Accuracy is limited: short reference words were repeated or rendered as “colon.” |
+| Android Files WAV upload and actual transcription | PASS | Selected the fresh WAV from Android Files as a separate Companion, previewed it, uploaded it, and saw a real returned transcript. The two older low-volume failed recordings were not reused. |
+| Review/edit transcribed text | PASS | Saved a short corrected James 1:22 note on the recorded-audio Companion; it reopened as confirmed notes. |
+| Transcription failure guidance | PASS | Earlier failed audio attachment displays a concrete new-recording/preview instruction in the final APK. The old generic duplicate banner was removed. |
+| Duplicate upload prevention | BLOCKED | Save is disabled and guarded while busy; uploaded attachments are removed from a draft’s retry set. Concurrent duplicate taps and ambiguous server-accepted/network-lost retries were not stress-tested in production. |
+| Sunday in One Page | PASS | Production generated main idea, summary, supporting points, takeaways, applications, and reflection questions that matched the short James 1:22 notes. Mobile view now renders the backend’s actual field names. The recap schema has no dedicated `supporting_scripture` field. |
+| Five-day devotional generation | PASS | Five generated day titles and a real day-one Scripture, reflection, question, application and prayer displayed. |
+| Seven-day devotional generation | PASS | Seven generated day titles and a real day-one Scripture, reflection, question, application and prayer displayed. |
+| Generated Scripture and devotional content across all days | BLOCKED | James 1:22 day one was checked in both plans against the source note and actual verse text; every paragraph and reference across the remaining ten days was not individually audited. No claim of full reference accuracy is made. |
+| Devotional completion, progress, restart/resume | PASS | Completed five-day plan day one, force-stopped/relaunched, reopened the Companion and saw day one `Completed` and plan progress `1/5`; seven-day plan showed `0/7`. |
+| Journal autosave, edit, restart persistence and delete | PASS | Short reflection saved and survived restart in the current run; prior run exercised edit and delete. |
+| Scripture memory card generation | PASS | Production generated a James 1:22 verse card with the expected Bible text. |
+| Fill-in-the-blank answer practice | FAIL | The UI offers only a checkbox. A card was marked complete without entering any answer, then restored to incomplete. The server accepts a client boolean and returns `correct_answers`; incorrect answers cannot be checked securely. |
+| Existing Bible Study Quick Read and Go Deeper | PASS | Actual Nehemiah 1 Quick Read and Go Deeper results were generated on this Samsung in the prior production run; current changes did not touch that API flow. |
+| Ask LUMA and conversation history | PASS | Short production question returned a new answer and remained in the conversation in the prior run. |
+| Daily devotional | PASS | Production devotional with Scripture and reflection displayed; a fresh Today devotional appeared the next day. No additional paid generation was triggered for this regression. |
+| Existing sermon-to-devotional action | FAIL | Prior live request reached production but returned `Too Many Attempts.`; no successful sermon-to-devotional result verified. |
+| Bible in 30 Days and assigned reading | PASS | Complete-canon metadata showed 66 books / 1,189 chapters; assigned Genesis 1 opened actual WEB text on the physical device. |
+| Notifications and membership | PASS | Reminder toggles, time and timezone persisted across restart in prior run and were restored; Premium Active label and restore option displayed. Push delivery and real purchase/restore were not tested. |
+| API errors, loading, restart, crashes | PASS | Queued, generating, extraction, and completion states appeared; audio failure guidance and prior 429 surfaced. No recent Android `FATAL EXCEPTION` or `E/flutter` was observed. This does not certify every network failure case. |
 
-## Previous failures and mobile fixes
+## Previous failures and fixes
 
-- The 28 November production run moved image, WAV, recap, and devotional jobs to generic `failed` states. The 29-30 November run accepted new short inputs but left jobs pending overnight. This is **not** a successful OpenAI extraction, transcription, or generation retest.
-- The earlier Android AAC `.m4a` was rejected by production file-type validation. The mobile recorder now emits mono 16 kHz WAV; production accepted it, though no transcript followed.
-- A Bible reader layout constraint produced a blank/black reading view. Constrained the Read button and added a meaningful widget regression test. Standalone Genesis 1 and a reading-plan assigned Genesis 1 were both visible on the final Samsung build.
-- Assigned chapter links now load the chapter automatically. The 30-day plan expands chapter assignments per day to avoid rendering 1,189 links at once.
-- Added key-takeaways entry to the Companion editor, journal deletion, and the missing sermon-to-devotional action in the premium Sermon Study notes view. The action reached production but was rate-limited.
+- On 28 November, image, WAV, recap and devotional jobs failed with generic messages. On 29 November, new jobs stayed pending overnight. The user reports the production worker resumed and pending jobs reached zero on 30 November; the Samsung independently displayed actual image, recap, plan and memory content afterward. The worker process itself was not inspected by this mobile QA.
+- The two earlier failed audio attachments contained the same 26.32-second low-level WAV, according to supplied diagnostics. Production reported `RuntimeException: OpenAI did not return a transcript.` Low level was suspected, not proven as the cause. A fresh, audibly reviewed and stronger Samsung recording transcribed successfully through both upload paths; the returned wording still needs accuracy work.
+- The mobile Companion now fetches full detail when reopened, including completed plans. Recap rendering uses the backend’s `summary`, `supporting_points`, `applications` and `reflection_questions` fields. Plan cards show completed-day counts and refresh them after completion.
+- The recorder now shows level and duration, analyzes PCM WAV level without boosting it, requires full playback before upload, supports delete/record again, guides quiet recordings and failed transcription, and guards a busy save. Android native `MediaPlayer` provides local preview.
+- Prior fixes to the Bible reader, assigned Scripture opening, written notes, journal deletion and premium navigation remained in the installed build.
 
-## Verification and build
+## Build and verification
 
-- `flutter analyze`: PASS, no issues after mobile changes.
-- `flutter test`: PASS, 24 tests including the Bible reader regression widget test. These use mocked responses and are not counted as production AI verification.
-- `flutter build apk --debug --target-platform android-arm64 --build-number=2004 --dart-define=LUMA_API_ORIGIN=https://lumaword.app`: PASS.
-- Final APK: [`build/app/outputs/flutter-apk/app-debug.apk`](build/app/outputs/flutter-apk/app-debug.apk), **88,170,259 bytes** (84.09 MiB).
-- SHA-256: `86D4B2BD5CC3F434DB829EFAD285814FA3671CB83588C8E66C500795BA2321F2`.
-- Final APK versionCode 2004 was installed on the Samsung and used for the assigned-reading, auth, design, and notification smoke checks.
+- `flutter analyze`: **PASS**, no issues.
+- `flutter test`: **PASS**, 29 tests, including PCM quiet/loud analysis, generated-plan progress, failed-audio guidance and Bible reader regression. These tests are local; the live results are listed above.
+- `flutter build apk --debug --target-platform android-arm64 --build-number=2008 --dart-define=LUMA_API_ORIGIN=https://lumaword.app`: **PASS**.
+- Final installed APK: [`build/app/outputs/flutter-apk/app-debug.apk`](build/app/outputs/flutter-apk/app-debug.apk), **88,182,407 bytes** (84.10 MiB).
+- SHA-256: `F68C5234DBE72652894A630C21266A1EAAD2FF1204E133632FCD5E52742F2517`.
+- VersionCode 2008 was installed and launched on the Samsung. Final-build smoke checked Today, Companion, completed-plan progress, selected-file level display, delete audio and failed-transcription guidance. The direct and file-upload transcript tests used versionCode 2005 before the later display-only changes.
 
-## Evidence and outstanding backend work
+## Evidence and backend follow-up
 
-Selected screenshots are in [`artifacts/qa-2026-11-29/`](artifacts/qa-2026-11-29/): written editor/detail `04`, `08`, `10`; camera and gallery `25`, `29`, `31`; audio `37`-`40`, `49`-`50`; AI `55`, `57`, `60`, `109`; journal `66`, `71`, `123`-`127`; reading `91`-`95`, `114`, `134`, `142`, `143`; pending jobs `138`; final designs/auth/settings `139`, `147`, `150`, `152`-`154`, `158`. Only selected non-sensitive captures are committed; temporary UI dumps and account screens are excluded.
+Selected physical screenshots are in [`artifacts/qa-2026-11-30/`](artifacts/qa-2026-11-30/): camera/gallery extraction `01`–`02`; recap and plans `04`–`11`, `39`; level, playback, upload and transcript `16`, `18`–`22`, `25`, `30`, `40`–`41`; journal `32`–`33`; memory card and unchecked-answer defect `34`, `36`; final Today `38`; failure guidance `43`. The [previous run’s selected captures](artifacts/qa-2026-11-29/) cover premium designs, reading plans, notifications and existing AI. Raw UI dumps, credentials and audio files are not committed.
 
-The separate [backend follow-up](docs/SERMON_COMPANION_BACKEND_FOLLOWUP.md) gives the missing memory-card answer-validation contract and the processing investigation. No backend file was changed or deployed. Production queue-worker operation, OpenAI image extraction, transcription, recap, generated devotional content, memory-card answers, email delivery, and notification delivery remain unverified.
+The [backend follow-up](docs/SERMON_COMPANION_BACKEND_FOLLOWUP.md) specifies the missing memory-card answer-validation endpoint and records the previous exact audio error and new successful sample metadata. No Laravel code, OpenAI model, or API credential was changed or deployed. Release readiness still requires server-side memory answer validation, a better transcription accuracy check, full generated-day content audit, and resolution of the separate sermon-to-devotional 429.
