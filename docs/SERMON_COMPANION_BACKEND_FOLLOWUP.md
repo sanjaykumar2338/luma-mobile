@@ -1,12 +1,24 @@
 # Sermon Companion backend follow-up
 
-This document records production testing findings from 28-30 November 2026. The Laravel backend was inspected read-only and was not modified.
+This document records production testing findings through 1 December 2026. The Laravel backend was inspected read-only during mobile QA and was not modified by this task.
 
-## Missing memory-card answer validation
+## 1 December deployed backend contract
 
-The current authenticated routes are `GET /api/v1/sermon-companions/{id}/memory-cards` and `POST /api/v1/sermon-companion-memory-cards/{id}/practice`. The practice request accepts only a client-supplied `completed` boolean. The controller stores that boolean and increments `attempts` without checking any entered answer. The resource sends `correct_answers` to the client. On 30 November, a generated James 1:22 card was visible on the physical Samsung. Tapping its checkbox marked it complete without any answer entry; we then returned it to incomplete. The present flow cannot verify recall or reject a wrong answer.
+Backend commit `efe29a7e4842907b5d85ac28753226f5df8af349` is deployed, with the migration and queue worker running according to the user. `SERMON_COMPANION_IMPLEMENTATION.md` documents the authenticated `POST /api/v1/sermon-companion-memory-cards/{id}/answers` endpoint, server-side ordered answer scoring, per-blank results, attempts and completion. Ordinary card responses now hide expected answers and withhold full verse text until completion. The prior missing-validation defect is resolved at the API contract level. On the physical Samsung, an incorrect first answer returned `Incorrect` for that blank and `Correct` for the other four; a correct retry completed the card and revealed James 1:22. Completion survived force-stop and relaunch.
 
-Required backend changes:
+The backend also accepts optional two-letter `language` for Companion audio attachments and returns numeric `retry_after` plus `Retry-After` on sermon-to-devotional 429 responses. The mobile client now sends language only when selected, displays the server's retry delay, and shows when an existing sermon devotional is reused. No backend code, OpenAI model, or credentials were changed in this mobile task.
+
+## Fresh 1 December audio and devotional observations
+
+The physical Samsung recorded a fresh approximately 52-second mono 16 kHz PCM WAV with pause, resume and stop. The local level check showed approximately -33 dBFS average and -7 dBFS peak; the user confirmed audible words during full in-app playback. The app selected English, uploaded once, and production moved the attachment from queued to awaiting review with a nonempty OpenAI transcript. The transcript repeatedly rendered the reference as “James … column twenty-two” and included unrelated wording. The user confirmed “Jame 1:22” among other spoken words but did not supply a full verbatim script, so a word error rate cannot be computed. The returned text is not treated as accurate. A corrected James 1:22 note saved separately while the original transcript remained visible. The recording file and authentication material are not stored in this repository.
+
+The older sermon-to-devotional request for a completed sermon with Proverbs 3:5-6 returned “Your daily devotional generation limit has been reached. Please retry after it resets.” Another completed test sermon without a usable Scripture reference returned that specific validation message. These responses show legitimate limit and input handling. New generation, saved-result reuse and a live 429 retry delay could not be confirmed within the account's present limit. No entitlement bypass or backend change was attempted.
+
+## Historical memory-card answer-validation finding (resolved)
+
+Before the deployed update, the authenticated routes were `GET /api/v1/sermon-companions/{id}/memory-cards` and `POST /api/v1/sermon-companion-memory-cards/{id}/practice`. The practice request accepted only a client-supplied `completed` boolean. The controller stored that boolean and incremented `attempts` without checking any entered answer. The resource sent `correct_answers` to the client. On 30 November, a generated James 1:22 card was visible on the physical Samsung. Tapping its checkbox marked it complete without any answer entry; we then returned it to incomplete. That flow could not verify recall or reject a wrong answer.
+
+Original backend requirements, now implemented in the deployed contract:
 
 1. Add an authenticated answer submission endpoint, for example `POST /api/v1/sermon-companion-memory-cards/{id}/answers`, authorized against the card's Companion owner.
 2. Accept the user's answers for the blanks in order, validate their count and length, and compare them server side with normalized expected words. Define the normalization rule (case, punctuation, whitespace, and acceptable variants) in the contract.

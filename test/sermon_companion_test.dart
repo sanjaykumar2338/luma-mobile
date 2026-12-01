@@ -85,4 +85,26 @@ void main() {
     expect(companionAttachmentGuidance(attachment),
         contains('clear new recording'));
   });
+
+  test('memory cards hide the verse until server completion', () {
+    final card = SermonCompanionMemoryCard.fromJson({
+      'id': 17,
+      'reference': 'John 3:16',
+      'translation': 'WEB',
+      'verse_text': null,
+      'fill_in_blank': {'text': '____ ____ so loved the world.'},
+      'practice': {'attempts': 1, 'completed': false},
+    });
+    expect(card.blankCount, 2);
+    expect(card.verseText, isNull);
+    expect(card.attempts, 1);
+    final result = SermonCompanionMemoryResult.fromJson({
+      'correct': false,
+      'blank_results': [true, false],
+      'attempts': 2,
+      'completed': false,
+    });
+    expect(result.blankResults, [true, false]);
+    expect(result.completed, isFalse);
+  });
 }

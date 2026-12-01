@@ -173,6 +173,7 @@ class _SermonCompanionEditorState extends State<SermonCompanionEditor> {
   final previewChannel = const MethodChannel('luma/audio_preview');
   final images = <XFile>[];
   String? audioPath;
+  String audioLanguage = 'auto';
   int? savedCompanionId;
   StreamSubscription<Amplitude>? amplitudeSubscription;
   Timer? durationTimer;
@@ -473,7 +474,8 @@ class _SermonCompanionEditorState extends State<SermonCompanionEditor> {
       }
       if (audioPath != null) {
         final uploadedPath = audioPath!;
-        saved = await service.upload(saved.id, uploadedPath, 'audio');
+        saved = await service.upload(saved.id, uploadedPath, 'audio',
+            language: audioLanguage == 'auto' ? null : audioLanguage);
         audioPath = null;
         if (ownRecording) {
           final local = File(uploadedPath);
@@ -547,6 +549,21 @@ class _SermonCompanionEditorState extends State<SermonCompanionEditor> {
     }
     if (mode == 2) {
       children.addAll([
+        DropdownButtonFormField<String>(
+          initialValue: audioLanguage,
+          decoration: const InputDecoration(labelText: 'Audio language'),
+          items: const [
+            DropdownMenuItem(
+                value: 'auto', child: Text('Detect automatically')),
+            DropdownMenuItem(value: 'en', child: Text('English')),
+            DropdownMenuItem(value: 'hi', child: Text('Hindi')),
+            DropdownMenuItem(value: 'es', child: Text('Spanish')),
+          ],
+          onChanged: recording || busy
+              ? null
+              : (value) => setState(() => audioLanguage = value ?? 'auto'),
+        ),
+        const SizedBox(height: 12),
         OutlinedButton.icon(
             onPressed: recording || busy ? null : pickAudio,
             icon: const Icon(Icons.audio_file_outlined),
@@ -915,6 +932,7 @@ class _SermonCompanionDetailState extends State<SermonCompanionDetail> {
       content.add(Card(
           margin: const EdgeInsets.only(top: 10),
           child: ExpansionTile(
+              key: ValueKey('${selectedPlanId ?? 0}-${d.id}'),
               title: Text('Day ${d.dayNumber}: ${d.title}'),
               subtitle: Text(d.completed ? 'Completed' : d.theme),
               childrenPadding: const EdgeInsets.all(16),
@@ -960,30 +978,13 @@ class _SermonCompanionDetailState extends State<SermonCompanionDetail> {
         crossAxisAlignment: CrossAxisAlignment.start, children: content);
   }
 
-  Future<void> practice(SermonCompanionMemoryCard card, bool value) async {
-    try {
-      final updated = await service.practiceMemory(card.id, value);
-      if (mounted) {
-        setState(() => memory = memory
-            .map((item) => item.id == updated.id ? updated : item)
-            .toList());
-      }
-    } catch (e) {
-      if (mounted) companionError(context, e);
-    }
-  }
-
   Widget memoryView() => Column(children: [
         for (final card in memory)
-          Card(
-              child: ListTile(
-                  title: Text(card.reference),
-                  subtitle: Text(card.verseText),
-                  trailing: Checkbox(
-                      value: card.completed,
-                      onChanged: (value) {
-                        if (value != null) practice(card, value);
-                      })))
+          SermonCompanionMemoryPracticeCard(
+              key: ValueKey(card.id),
+              card: card,
+              service: service,
+              onCompleted: refresh)
       ]);
   Widget sourceView() =>
       Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1099,4 +1100,123 @@ class _SermonCompanionDetailState extends State<SermonCompanionDetail> {
                 const LumaEyebrow('Scripture memory'),
                 memoryView()
               ])));
+}
+
+class SermonCompanionMemoryPracticeCard extends StatefulWidget {
+  const SermonCompanionMemoryPracticeCard(
+      {required this.card,
+      required this.service,
+      required this.onCompleted,
+      super.key});
+  final SermonCompanionMemoryCard card;
+  final SermonCompanionApi service;
+  final Future<void> Function() onCompleted;
+
+  @override
+  State<SermonCompanionMemoryPracticeCard> createState() =>
+      _SermonCompanionMemoryPracticeCardState();
+}
+
+class _SermonCompanionMemoryPracticeCardState
+    extends State<SermonCompanionMemoryPracticeCard> {
+  late final List<TextEditingController> answers =
+      List.generate(widget.card.blankCount, (_) => TextEditingController());
+  SermonCompanionMemoryResult? result;
+  String? error;
+  bool submitting = false;
+
+  @override
+  void dispose() {
+    for (final answer in answers) {
+      answer.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> submit() async {
+    if (submitting || widget.card.completed) return;
+    final values = answers.map((answer) => answer.text.trim()).toList();
+    if (values.isEmpty || values.any((value) => value.isEmpty)) {
+      setState(() => error = 'Enter every missing word or phrase.');
+      return;
+    }
+    if (values.any((value) => value.length > 100)) {
+      setState(() => error = 'Keep each answer under 100 characters.');
+      return;
+    }
+    setState(() {
+      submitting = true;
+      error = null;
+      result = null;
+    });
+    try {
+      final attempt =
+          await widget.service.submitMemoryAnswers(widget.card.id, values);
+      if (!mounted) return;
+      setState(() => result = attempt);
+      if (attempt.completed) await widget.onCompleted();
+    } on ApiException catch (failure) {
+      if (mounted) setState(() => error = failure.toString());
+    } catch (_) {
+      if (mounted) {
+        setState(() => error = 'Could not check your answers. Try again.');
+      }
+    } finally {
+      if (mounted) setState(() => submitting = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final card = widget.card;
+    final complete = card.completed || result?.completed == true;
+    return LumaDarkCard(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const LumaEyebrow('Scripture practice', dark: true),
+      const SizedBox(height: 8),
+      Text('${card.reference} · ${card.translation}',
+          style:
+              const TextStyle(color: lumaCream, fontWeight: FontWeight.w700)),
+      const SizedBox(height: 10),
+      Text(card.fillInBlankText,
+          style: const TextStyle(color: lumaCream, height: 1.5)),
+      if (!complete) ...[
+        const SizedBox(height: 12),
+        for (var index = 0; index < answers.length; index++)
+          Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: TextField(
+                controller: answers[index],
+                maxLength: 100,
+                onChanged: (_) {
+                  if (error != null) setState(() => error = null);
+                },
+                style: const TextStyle(color: lumaCream),
+                decoration: InputDecoration(
+                    labelText: 'Blank ${index + 1}',
+                    helperText:
+                        result == null || index >= result!.blankResults.length
+                            ? null
+                            : result!.blankResults[index]
+                                ? 'Correct'
+                                : 'Incorrect — try again'),
+              )),
+        if (error != null)
+          Text(error!, style: const TextStyle(color: Colors.redAccent)),
+        const SizedBox(height: 8),
+        LumaAccentButton(
+            label: submitting ? 'Checking answers…' : 'Check answers',
+            onPressed: submitting ? null : submit),
+      ] else ...[
+        const SizedBox(height: 12),
+        const Text('Completed', style: TextStyle(color: lumaLime)),
+        if (card.verseText?.isNotEmpty == true)
+          SelectableText(card.verseText!,
+              style: const TextStyle(color: lumaCream, height: 1.5)),
+      ],
+      const SizedBox(height: 8),
+      Text('Attempts: ${result?.attempts ?? card.attempts}',
+          style: const TextStyle(color: lumaMuted2)),
+    ]));
+  }
 }

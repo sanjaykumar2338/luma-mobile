@@ -1413,6 +1413,10 @@ class _SermonStudyShellState extends State<SermonStudyShell> {
         throw const ApiException('The devotional response was invalid.');
       }
       if (!mounted) return;
+      if (response['meta'] is Map && response['meta']['reused'] == true) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Opened your saved devotional.')));
+      }
       await Navigator.push(
           context,
           MaterialPageRoute(
@@ -2002,6 +2006,10 @@ class _SermonDetailState extends State<SermonDetail> {
         throw const ApiException('The devotional response was invalid.');
       }
       if (!mounted) return;
+      if (response['meta'] is Map && response['meta']['reused'] == true) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Opened your saved devotional.')));
+      }
       await Navigator.push(
           context,
           MaterialPageRoute(

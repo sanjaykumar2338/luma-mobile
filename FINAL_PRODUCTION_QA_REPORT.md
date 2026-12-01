@@ -1,5 +1,51 @@
 # LUMA final production Android QA
 
+## 1 December 2026 Android beta integration — latest assessment
+
+**Device:** physical Samsung SM-E225F, Android 13, designated signed-in QA account. **API:** `https://lumaword.app`. **Backend contract:** deployed commit `efe29a7e4842907b5d85ac28753226f5df8af349`. No Laravel code or real purchase was changed or exercised.
+
+**Beta assessment: LIMITED BETA, not release ready.** The new server-scored memory practice passed incorrect and correct attempts and persisted after restart. A fresh audible WAV reached production transcription, but the text repeated the James 1:22 reference and inserted unrelated words. The user confirmed the speech was audible and identified “Jame 1:22” among other spoken words, but did not provide a full verbatim script, so a complete word error rate cannot be calculated. Sermon-to-devotional generation was stopped by the QA account's daily limit; saved-result reuse and a live 429 retry delay remain unverified. Registration needs a separate designated test address.
+
+`PASS` means observed on the Samsung against production, including the indicated prior run where specified. `BLOCKED` means the requested live behavior could not be observed. Local mocked tests are reported separately and never counted as live AI verification.
+
+| Feature | Result | Physical evidence and limits |
+| --- | --- | --- |
+| Install, launch, authenticated dashboard and navigation | PASS | ARM64 versionCode 2010 installed and launched; Today, More, Companion and Sermon Study loaded from production. |
+| Seven premium reference designs | PASS | Prior physical run inspected Welcome, Today, New Study, Sermon Study, Scripture, Reflect and Plans; current Today/Companion/Study remained visually intact. No pixel-perfect image diff. |
+| Registration | BLOCKED | The existing signed-in account is designated for QA; no second designated email was supplied for a new registration. Login/logout passed on the previous physical run. |
+| Written sermon notes and editing | PASS | Prior physical creation/edit/reopen; source notes appeared intact in the current final APK. |
+| Camera, multiple gallery images, OpenAI extraction, corrected notes | PASS | Three real image extraction results and corrected notes verified on the prior production Samsung run; current build did not re-upload them. |
+| Audio permission, level, duration, pause/resume/stop | PASS | Fresh Samsung WAV recorded with microphone permission; live meter, 52-second duration, pause, resume and stop observed. No gain adjustment. |
+| Full playback, language selection and upload | PASS | Full in-app playback completed; user confirmed audible speech. English selected in the UI, one fresh WAV uploaded, and production advanced queued to awaiting review. Automatic detection is the default; optional field serialization has a local regression test. |
+| Actual transcription | FAIL | Production returned nonempty text, but repeatedly rendered “James … column twenty-two” and inserted unrelated words. User confirmed “Jame 1:22” was spoken among other words. Exact full script unavailable for a word-by-word score. |
+| Existing audio file upload | PASS | Prior physical Samsung run selected and uploaded a separate fresh WAV through Android Files and received a production transcript; not repeated after the final build. |
+| Transcript review and correction | PASS | Current raw transcript stayed visible; a corrected James 1:22 note saved separately. |
+| Sunday in One Page | PASS | Existing production recap reopened with main idea, summary, points, takeaways, applications and questions relevant to the short James 1:22 notes. |
+| Five-day and seven-day generation | PASS | Both real production plans generated in the prior run and reopened in the final APK. A new generation was avoided while auditing saved plans. |
+| All 12 plan days: Scripture, reflection, question, application and prayer | PASS | Each of five and seven days inspected on Samsung. All reference James 1:22, display its WEB text, and relate to action, service or neighbors from the source notes. The repeated reference and similar themes reduce variety; no invented sermon event was observed. |
+| Day completion, progress and restart | PASS | Five-day 1/5 and seven-day 1/7 displayed after force-stop, relaunch and final APK install. Switching plans no longer carries an expanded day into the other plan. |
+| Memory incorrect answer and retry | PASS | Production scored one wrong blank incorrect and four correct; corrected first word completed on the next attempt. No client boolean completion request. |
+| Memory verse reveal and persistence | PASS | Full James 1:22 text appeared only after server completion and remained after restart and APK install. |
+| Journal autosave and persistence | PASS | Prior physical run saved, edited, restarted and reopened a short entry; not repeated in versionCode 2010. |
+| Sermon-to-devotional new generation | BLOCKED | Proverbs 3:5–6 test sermon returned the account's daily generation-limit message. A completed sermon lacking a usable reference returned a specific validation message. Entitlement was respected. |
+| Saved sermon devotional reuse and duplicate-generation prevention | BLOCKED | No eligible saved devotional was confirmed in this QA account during the current run. The `meta.reused` UI path is implemented; 429 retry delay passed a local contract test only. |
+| Bible Study, Quick Read, Go Deeper, Ask LUMA, daily devotional | PASS | Real production responses observed in prior physical run; current Sermon Study loaded. No fresh AI calls for these regressions. |
+| Bible in 30 Days | PASS | Prior physical run opened an assigned WEB Genesis chapter; current code path unchanged. |
+| Notifications and membership | PASS | Prior physical run verified preference persistence, Premium Active and restore control. Push delivery and purchase not tested. |
+| Loading states, validation, crashes | PASS | Queued/awaiting-review, answer feedback, daily-limit and missing-reference messages observed. No fatal or Flutter error in sampled final-device log. Offline and live 429 behavior remain unexercised. |
+
+### Final build and automated checks
+
+- `flutter analyze`: **PASS**, no issues.
+- `flutter test`: **PASS**, 33 tests. Added coverage for ordered memory answers, hidden verse and per-blank feedback parsing, optional multipart audio language, and 429 retry delay. These use local mock responses.
+- `flutter build apk --debug --target-platform android-arm64 --build-number=2010 --dart-define=LUMA_API_ORIGIN=https://lumaword.app`: **PASS**.
+- APK: [`build/app/outputs/flutter-apk/app-debug.apk`](build/app/outputs/flutter-apk/app-debug.apk), versionName `0.1.0`, versionCode `2010`, 88,190,067 bytes.
+- SHA-256: `01C85B92B5079D8BB058166DD6D111B0169E78CD1B1893281DD05E1C73110806`.
+- Selected 1 December physical screenshots: [`artifacts/qa-2026-12-01/`](artifacts/qa-2026-12-01/) contains wrong-answer feedback, revealed verse, day content, recorder, pause/playback, returned transcript and final-build plan/memory state. No private WAV, token or raw UI dump is committed.
+- The fresh recording/transcription ran on versionCode 2009 before a plan-expansion-only fix. VersionCode 2010 was installed and smoke-tested for Today, Companion, saved memory/progress and plan switching.
+
+### Historical 28–30 November report
+
 **Test window:** 28–30 November 2026
 
 **Device:** Samsung SM-E225F, Android 13, physical device

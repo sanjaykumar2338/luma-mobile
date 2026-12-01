@@ -61,9 +61,10 @@ class SermonCompanionApi {
         (companionData(response) as Map).cast<String, dynamic>());
   }
 
-  Future<SermonCompanion> upload(int id, String path, String kind) async {
+  Future<SermonCompanion> upload(int id, String path, String kind,
+      {String? language}) async {
     final response = await client.uploadSermonCompanionAttachment(
-        companionId: id, filePath: path, kind: kind);
+        companionId: id, filePath: path, kind: kind, language: language);
     return SermonCompanion.fromJson(
         (companionData(response) as Map).cast<String, dynamic>());
   }
@@ -158,14 +159,14 @@ class SermonCompanionApi {
         .toList();
   }
 
-  Future<SermonCompanionMemoryCard> practiceMemory(
-      int cardId, bool completed) async {
+  Future<SermonCompanionMemoryResult> submitMemoryAnswers(
+      int cardId, List<String> answers) async {
     final response = await client.request(
-        '/sermon-companion-memory-cards/$cardId/practice',
+        '/sermon-companion-memory-cards/$cardId/answers',
         method: 'POST',
         auth: true,
-        body: {'completed': completed});
-    return SermonCompanionMemoryCard.fromJson(
+        body: {'answers': answers});
+    return SermonCompanionMemoryResult.fromJson(
         (companionData(response) as Map).cast<String, dynamic>());
   }
 }

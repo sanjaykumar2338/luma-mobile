@@ -5,20 +5,30 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'config.dart';
 
+int? retryAfter(Map<String, dynamic> payload, Map<String, String> headers) {
+  final value = payload['retry_after'] ?? headers['retry-after'];
+  if (value is num) return value.ceil();
+  return int.tryParse(value?.toString() ?? '');
+}
+
 class ApiException implements Exception {
-  const ApiException(this.message, {this.statusCode, this.fields = const {}});
+  const ApiException(this.message,
+      {this.statusCode, this.fields = const {}, this.retryAfterSeconds});
   final String message;
   final int? statusCode;
   final Map<String, dynamic> fields;
+  final int? retryAfterSeconds;
   @override
-  String toString() => message;
+  String toString() => retryAfterSeconds == null
+      ? message
+      : '$message Try again in $retryAfterSeconds seconds.';
 }
 
 Map<String, dynamic>? parseBibleReaderReference(String value,
     {String translation = 'WEB'}) {
-  final match = RegExp(
-          r'^(?:(WEB|KJV|ASV)\s*:\s*)?(.+?)\s+(\d+)(?::(\d+)(?:-(\d+))?)?$')
-      .firstMatch(value.trim());
+  final match =
+      RegExp(r'^(?:(WEB|KJV|ASV)\s*:\s*)?(.+?)\s+(\d+)(?::(\d+)(?:-(\d+))?)?$')
+          .firstMatch(value.trim());
   if (match == null) return null;
   final start = match.group(4);
   final end = match.group(5);
@@ -72,21 +82,38 @@ class ApiClient {
   Future<Map<String, dynamic>> uploadSermonCompanionAttachment(
       {required int companionId,
       required String filePath,
-      required String kind}) async {
-    final request = http.MultipartRequest('POST', Uri.parse('${AppConfig.apiBaseUrl}/sermon-companions/$companionId/attachments'));
+      required String kind,
+      String? language}) async {
+    final request = http.MultipartRequest(
+        'POST',
+        Uri.parse(
+            '${AppConfig.apiBaseUrl}/sermon-companions/$companionId/attachments'));
     request.headers['Accept'] = 'application/json';
     final token = await _storage.read(key: 'luma_access_token');
     if (token != null) request.headers['Authorization'] = 'Bearer $token';
     request.fields['kind'] = kind;
+    if (kind == 'audio' && language != null) {
+      request.fields['language'] = language;
+    }
     request.files.add(await http.MultipartFile.fromPath('file', filePath));
-    final response = await request.send().timeout(const Duration(seconds: 90));
+    final response =
+        await _client.send(request).timeout(const Duration(seconds: 90));
     final body = await response.stream.bytesToString();
     dynamic payload = body.isEmpty ? <String, dynamic>{} : jsonDecode(body);
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      final map = payload is Map ? payload.cast<String, dynamic>() : <String, dynamic>{};
-      throw ApiException(map['message'] as String? ?? 'Attachment upload failed. Please try again.', statusCode: response.statusCode, fields: (map['errors'] as Map?)?.cast<String, dynamic>() ?? {});
+      final map = payload is Map
+          ? payload.cast<String, dynamic>()
+          : <String, dynamic>{};
+      throw ApiException(
+          map['message'] as String? ??
+              'Attachment upload failed. Please try again.',
+          statusCode: response.statusCode,
+          fields: (map['errors'] as Map?)?.cast<String, dynamic>() ?? {},
+          retryAfterSeconds: retryAfter(map, response.headers));
     }
-    return payload is Map ? payload.cast<String, dynamic>() : <String, dynamic>{'data': payload};
+    return payload is Map
+        ? payload.cast<String, dynamic>()
+        : <String, dynamic>{'data': payload};
   }
 
   Future<dynamic> requestAny(String path,
@@ -180,7 +207,8 @@ class ApiClient {
           map['message'] as String? ??
               'Something went wrong. Please try again.',
           statusCode: response.statusCode,
-          fields: (map['errors'] as Map?)?.cast<String, dynamic>() ?? {});
+          fields: (map['errors'] as Map?)?.cast<String, dynamic>() ?? {},
+          retryAfterSeconds: retryAfter(map, response.headers));
     }
     return payload;
   }
