@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1920" viewBox="0 0 1080 1920">
+<rect width="1080" height="1920" fill="#F4F1EA"/>
+<defs><clipPath id="app"><rect x="56" y="385" width="968" height="1485" rx="36"/></clipPath></defs>
+<text x="76" y="95" fill="#111210" font-family="Instrument Sans,Arial,sans-serif" font-size="38" font-weight="700">LUMA</text>
+<text x="76" y="194" fill="#111210" font-family="Instrument Sans,Arial,sans-serif" font-size="74" font-weight="700">Build a Daily Scripture</text>
+<text x="76" y="274" fill="#111210" font-family="Instrument Sans,Arial,sans-serif" font-size="74" font-weight="700">Habit</text>
+<text x="77" y="320" fill="#6E6C64" font-family="Instrument Sans,Arial,sans-serif" font-size="31">Follow guided reading plans, including the Bible in 30 Days.</text>
+<image x="56" y="385" width="968" height="2151" clip-path="url(#app)" href="../raw_screenshots/android/06-reading-plans.png"/>
+</svg>
