@@ -93,13 +93,41 @@ void main() {
       return http.Response(jsonEncode({'data': {}}), 201);
     }));
 
-    await api.request('/sermons/7/conversation/messages',
-        method: 'POST', body: {'content': 'What is this sermon about?'});
+    await api.askSermonQuestion(7, 'What is this sermon about?');
 
     expect(payload?['question'], 'What is this sermon about?');
-    expect(payload?['content'], 'What is this sermon about?');
-    expect(payload?['client_request_id'],
-        matches(RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-4000-8000-[0-9a-f]{12}$')));
+    expect(payload?.containsKey('content'), isFalse);
+    expect(
+        payload?['client_request_id'],
+        matches(RegExp(
+            r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')));
+  });
+
+  test('uploads sermon media with a Laravel boolean and reports progress',
+      () async {
+    final file = File('${Directory.systemTemp.path}/luma-upload-contract.wav');
+    await file.writeAsBytes([1, 2, 3, 4]);
+    String? body;
+    final progress = <int>[];
+    final api = ApiClient(client: MockClient((request) async {
+      body = request.body;
+      return http.Response(
+          jsonEncode({
+            'data': {'id': 1}
+          }),
+          201);
+    }));
+    try {
+      await api.uploadSermon(file.path,
+          onProgress: (sent, total) => progress.add(sent));
+      expect(body, contains('name="auto_process"'));
+      expect(body, contains('\r\n1\r\n'));
+      expect(body, contains('name="media"'));
+      expect(body, contains('content-type: audio/wav'));
+      expect(progress.last, 4);
+    } finally {
+      await file.delete();
+    }
   });
 
   test('submits ordered memory answers to the new endpoint', () async {
@@ -144,6 +172,7 @@ void main() {
       expect(bodies.first, isNot(contains('name="language"')));
       expect(bodies.last, contains('name="language"'));
       expect(bodies.last, contains('en'));
+      expect(bodies.last, contains('content-type: audio/wav'));
     } finally {
       await file.delete();
     }

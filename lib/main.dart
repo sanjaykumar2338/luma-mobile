@@ -3,12 +3,14 @@
 // ignore_for_file: deprecated_member_use
 
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:record/record.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'core/api_client.dart';
@@ -106,7 +108,18 @@ String usageSummary(Map<String, dynamic> usage) {
 }
 
 void showError(BuildContext context, Object error) {
-  final message = error is ApiException ? error.message : error.toString();
+  var message = error is ApiException ? error.message : error.toString();
+  if (error is ApiException) {
+    final detail = error.fields.values
+        .whereType<List>()
+        .expand((messages) => messages)
+        .whereType<String>()
+        .firstOrNull;
+    if (detail != null && detail != message) message = '$message $detail';
+    if (error.retryAfterSeconds != null) {
+      message = '$message Try again in ${error.retryAfterSeconds} seconds.';
+    }
+  }
   ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
 }
 
@@ -407,7 +420,9 @@ class _AuthScreenState extends State<AuthScreen> {
       }
       if (mounted) Navigator.pop(context);
     } on ApiException catch (error) {
-      if (mounted) showError(context, error);
+      if (mounted) {
+        showError(context, error);
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -774,7 +789,7 @@ class _DashboardState extends State<Dashboard> {
                                   Text("This week's message",
                                       style: TextStyle(color: lumaMuted2))
                                 ]),
-                                LumaTag('Example study', dark: true)
+                                SizedBox.shrink()
                               ]),
                           const SizedBox(height: 18),
                           Text(featured?.title ?? 'Bring in your first message',
@@ -792,13 +807,9 @@ class _DashboardState extends State<Dashboard> {
                                   : prettyStatus(featured.status),
                               style: const TextStyle(color: lumaMuted2)),
                           const SizedBox(height: 18),
-                          const LumaProgressBar(value: .6),
-                          const SizedBox(height: 8),
-                          const Text('3 of 5 study steps complete',
-                              style: TextStyle(color: lumaMuted2)),
                           const SizedBox(height: 14),
                           LumaAccentButton(
-                              label: 'Continue study',
+                              label: 'Open study',
                               onPressed: featured == null
                                   ? null
                                   : () => Navigator.push(
@@ -958,7 +969,32 @@ class _SermonLibraryState extends State<SermonLibrary> {
     }
   }
 
-  @override
+  Future<void> deleteFailed(Sermon sermon) async {
+    if (sermon.status != 'failed') return;
+    final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+              title: const Text('Delete failed sermon?'),
+              content: Text('Permanently remove "${sermon.title}" and its uploaded audio?'),
+              actions: [
+                TextButton(
+                    onPressed: () => Navigator.pop(dialogContext, false),
+                    child: const Text('Cancel')),
+                FilledButton(
+                    onPressed: () => Navigator.pop(dialogContext, true),
+                    child: const Text('Delete')),
+              ],
+            ));
+    if (confirmed != true) return;
+    try {
+      await widget.api.request('/sermons/${sermon.id}',
+          method: 'DELETE', auth: true);
+      await load();
+    } on ApiException catch (error) {
+      if (mounted) showError(context, error);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final items = sermons
@@ -966,12 +1002,18 @@ class _SermonLibraryState extends State<SermonLibrary> {
             child: ListTile(
                 title: Text(sermon.title),
                 subtitle: Text(prettyStatus(sermon.status)),
-                trailing: const Icon(Icons.chevron_right),
+                trailing: sermon.status == 'failed'
+                    ? IconButton(
+                        tooltip: 'Delete failed sermon',
+                        icon: const Icon(Icons.delete_outline),
+                        onPressed: () => deleteFailed(sermon))
+                    : const Icon(Icons.chevron_right),
                 onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                        builder: (_) =>
-                            SermonDetail(api: widget.api, sermon: sermon))))))
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) =>
+                                SermonDetail(api: widget.api, sermon: sermon)))
+                    .then((_) => load()))))
         .toList();
     return PageFrame(
       title: 'Sermon library',
@@ -1077,6 +1119,13 @@ class _SubmitSermonState extends State<SubmitSermon> {
   bool busy = false;
   String? path;
   String? fileName;
+  double? uploadProgress;
+  final recorder = AudioRecorder();
+  final previewChannel = const MethodChannel('luma/audio_preview');
+  bool recording = false;
+  bool paused = false;
+  bool playing = false;
+  bool ownRecording = false;
   final title = TextEditingController();
   final url = TextEditingController();
   final transcript = TextEditingController();
@@ -1094,6 +1143,9 @@ class _SubmitSermonState extends State<SubmitSermon> {
   static const maxBytes = 25600 * 1024;
   @override
   void dispose() {
+    if (playing) previewChannel.invokeMethod<void>('stop');
+    if (recording) recorder.stop();
+    recorder.dispose();
     title.dispose();
     url.dispose();
     transcript.dispose();
@@ -1115,7 +1167,98 @@ class _SubmitSermonState extends State<SubmitSermon> {
     setState(() {
       path = file.path;
       fileName = file.name;
+      ownRecording = false;
     });
+  }
+
+  Future<void> toggleRecording() async {
+    try {
+      if (recording) {
+        final recorded = await recorder.stop();
+        if (!mounted) return;
+        setState(() {
+          recording = false;
+          paused = false;
+          path = recorded;
+          fileName = recorded == null ? null : 'Recorded sermon.wav';
+          ownRecording = recorded != null;
+        });
+        return;
+      }
+      if (!await recorder.hasPermission()) {
+        if (mounted) {
+          showError(
+              context,
+              const ApiException(
+                  'Allow microphone access to record a sermon.'));
+        }
+        return;
+      }
+      if (playing) {
+        await previewChannel.invokeMethod<void>('stop');
+        playing = false;
+      }
+      if (ownRecording && path != null) {
+        await File(path!).delete();
+      }
+      final recordedPath =
+          '${Directory.systemTemp.path}/luma-sermon-${DateTime.now().millisecondsSinceEpoch}.wav';
+      await recorder.start(
+          const RecordConfig(
+              encoder: AudioEncoder.wav,
+              sampleRate: 16000,
+              numChannels: 1,
+              androidConfig:
+                  AndroidRecordConfig(audioSource: AndroidAudioSource.mic)),
+          path: recordedPath);
+      if (mounted) {
+        setState(() {
+          path = null;
+          fileName = null;
+          recording = true;
+          paused = false;
+        });
+      }
+    } catch (error) {
+      if (mounted) showError(context, ApiException('Recording failed: $error'));
+    }
+  }
+
+  Future<void> togglePause() async {
+    try {
+      if (paused) {
+        await recorder.resume();
+      } else {
+        await recorder.pause();
+      }
+      if (mounted) {
+        setState(() => paused = !paused);
+      }
+    } catch (_) {
+      if (mounted) {
+        showError(
+            context, const ApiException('Could not change recording state.'));
+      }
+    }
+  }
+
+  Future<void> togglePreview() async {
+    if (path == null) return;
+    try {
+      if (playing) {
+        await previewChannel.invokeMethod<void>('stop');
+      } else {
+        await previewChannel.invokeMethod<void>('play', {'path': path});
+      }
+      if (mounted) {
+        setState(() => playing = !playing);
+      }
+    } on PlatformException {
+      if (mounted) {
+        showError(
+            context, const ApiException('This audio could not be played.'));
+      }
+    }
   }
 
   Future<void> submit() async {
@@ -1124,7 +1267,7 @@ class _SubmitSermonState extends State<SubmitSermon> {
       showError(context, const ApiException('Add a link or transcript first.'));
       return;
     }
-    if (mode == 2 && path == null) {
+    if ((mode == 2 || mode == 3) && path == null) {
       showError(
           context, const ApiException('Choose an audio or video file first.'));
       return;
@@ -1132,9 +1275,13 @@ class _SubmitSermonState extends State<SubmitSermon> {
     setState(() => busy = true);
     try {
       Map<String, dynamic>? created;
-      if (mode == 2) {
-        final response =
-            await widget.api.uploadSermon(path!, title: title.text);
+      if (mode == 2 || mode == 3) {
+        final response = await widget.api.uploadSermon(path!, title: title.text,
+            onProgress: (sent, total) {
+          if (mounted && total > 0) {
+            setState(() => uploadProgress = sent / total);
+          }
+        });
         final data = dataOf(response);
         if (data is Map) created = data.cast<String, dynamic>();
       } else {
@@ -1169,9 +1316,16 @@ class _SubmitSermonState extends State<SubmitSermon> {
         }
       }
     } on ApiException catch (error) {
-      if (mounted) showError(context, error);
+      if (mounted) {
+        showError(context, error);
+      }
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted) {
+        setState(() {
+          busy = false;
+          uploadProgress = null;
+        });
+      }
     }
   }
 
@@ -1194,8 +1348,11 @@ class _SubmitSermonState extends State<SubmitSermon> {
             _captureOption(0, Icons.link, 'Paste a link',
                 'YouTube, podcast, or church site'),
             const SizedBox(height: 10),
-            _captureOption(2, Icons.mic_none, 'Upload audio or video',
+            _captureOption(2, Icons.upload_file, 'Upload audio or video',
                 'Recordings you have permission to use'),
+            const SizedBox(height: 10),
+            _captureOption(3, Icons.mic_none, 'Record a sermon',
+                'Use your microphone, then preview before upload'),
             const SizedBox(height: 10),
             _captureOption(1, Icons.description_outlined, 'Paste a transcript',
                 'Text from a sermon or teaching'),
@@ -1215,11 +1372,17 @@ class _SubmitSermonState extends State<SubmitSermon> {
                     const InputDecoration(labelText: 'Title (optional)')),
             const SizedBox(height: 12),
             if (mode == 0)
-              TextField(
-                  controller: url,
-                  onChanged: (_) => setState(() {}),
-                  decoration: const InputDecoration(
-                      prefixIcon: Icon(Icons.link), hintText: 'https://...'))
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                TextField(
+                    controller: url,
+                    onChanged: (_) => setState(() {}),
+                    decoration: const InputDecoration(
+                        prefixIcon: Icon(Icons.link), hintText: 'https://...')),
+                const SizedBox(height: 8),
+                const Text(
+                    'YouTube captions require the Google account for the channel that owns the video. If the channel is not connected or captions are unavailable, paste a transcript or upload authorized audio instead.',
+                    style: TextStyle(color: lumaMuted, fontSize: 12)),
+              ])
             else if (mode == 1)
               TextField(
                   controller: transcript,
@@ -1228,12 +1391,41 @@ class _SubmitSermonState extends State<SubmitSermon> {
                   maxLines: 14,
                   decoration: const InputDecoration(
                       hintText: 'Paste the transcript here'))
-            else
+            else if (mode == 2)
               OutlinedButton.icon(
                   onPressed: busy ? null : pickFile,
                   icon: const Icon(Icons.attach_file),
-                  label: Text(fileName ?? 'Choose audio or video')),
+                  label: Text(fileName ?? 'Choose audio or video'))
+            else
+              Column(children: [
+                OutlinedButton.icon(
+                    onPressed: busy ? null : toggleRecording,
+                    icon: Icon(recording ? Icons.stop : Icons.mic),
+                    label:
+                        Text(recording ? 'Stop recording' : 'Start recording')),
+                if (recording)
+                  TextButton.icon(
+                      onPressed: togglePause,
+                      icon: Icon(paused ? Icons.play_arrow : Icons.pause),
+                      label: Text(paused ? 'Resume' : 'Pause')),
+                if (path != null && !recording)
+                  OutlinedButton.icon(
+                      onPressed: togglePreview,
+                      icon: Icon(playing ? Icons.stop : Icons.play_arrow),
+                      label:
+                          Text(playing ? 'Stop playback' : 'Play recording')),
+                if (fileName != null) Text(fileName!),
+              ]),
             const SizedBox(height: 8),
+            if (busy && (mode == 2 || mode == 3)) ...[
+              LinearProgressIndicator(value: uploadProgress),
+              const SizedBox(height: 8),
+              Text(uploadProgress == null
+                  ? 'Preparing upload...'
+                  : uploadProgress! >= 1
+                      ? 'Upload complete. Waiting for the server...'
+                      : 'Uploading ${(uploadProgress! * 100).round()}%'),
+            ],
             const Text('Only add media you own or have permission to use.',
                 style: TextStyle(color: lumaMuted, fontSize: 12)),
             const SizedBox(height: 20),
@@ -1241,7 +1433,7 @@ class _SubmitSermonState extends State<SubmitSermon> {
                 onPressed: busy ||
                         ((mode == 0 && url.text.trim().isEmpty) ||
                             (mode == 1 && transcript.text.trim().isEmpty) ||
-                            (mode == 2 && path == null))
+                            ((mode == 2 || mode == 3) && path == null))
                     ? null
                     : submit,
                 child: Text(busy ? 'Creating study...' : 'Create study  →'))
@@ -1315,6 +1507,50 @@ class _SermonStudyShellState extends State<SermonStudyShell> {
   bool nextStepSaved = false;
   String? messagesError;
 
+  Future<void> deleteFailedSermon() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Delete failed sermon?'),
+        content: const Text(
+            'This permanently removes the sermon, its notes, and its uploaded file.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Delete')),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await widget.api.request('/sermons/${widget.sermon.id}',
+          method: 'DELETE', auth: true);
+      if (mounted) Navigator.pop(context, true);
+    } on ApiException catch (error) {
+      if (mounted) showError(context, error);
+    }
+  }
+
+  Future<void> retryFailedSermon() async {
+    try {
+      await widget.api.request('/sermons/${widget.sermon.id}/process',
+          method: 'POST', auth: true);
+      if (!mounted) return;
+      Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(
+              builder: (_) => SermonProcessingScreen(
+                  api: widget.api,
+                  sermonId: widget.sermon.id,
+                  title: widget.sermon.title)));
+    } on ApiException catch (error) {
+      if (mounted) showError(context, error);
+    }
+  }
+
   SermonNote? get note => widget.sermon.notes;
 
   @override
@@ -1380,11 +1616,8 @@ class _SermonStudyShellState extends State<SermonStudyShell> {
       messages.add(SermonMessage(role: 'user', content: text));
     });
     try {
-      final response = await widget.api.request(
-          '/sermons/${widget.sermon.id}/conversation/messages',
-          method: 'POST',
-          auth: true,
-          body: {'content': text});
+      final response =
+          await widget.api.askSermonQuestion(widget.sermon.id, text);
       final data = dataOf(response);
       if (data is Map && data['answer'] is Map) {
         final answer = SermonMessage.fromJson(
@@ -1518,7 +1751,7 @@ class _SermonStudyShellState extends State<SermonStudyShell> {
             child: Text(
                 note?.mainIdea.isNotEmpty == true
                     ? note!.mainIdea
-                    : 'Faith grows when what we hear becomes a way of life.',
+                    : 'Analysis is not available yet.',
                 style: const TextStyle(
                     color: cream,
                     fontSize: 19,
@@ -1532,10 +1765,11 @@ class _SermonStudyShellState extends State<SermonStudyShell> {
         const Text('Key points will appear when processing is complete.'),
       ...keyPointWidgets(),
       const SizedBox(height: 18),
-      LumaAccentButton(
-          label:
-              devotionalBusy ? 'Creating devotional...' : 'Create devotional',
-          onPressed: devotionalBusy ? null : createDevotional),
+      if (widget.sermon.status == 'completed')
+        LumaAccentButton(
+            label:
+                devotionalBusy ? 'Creating devotional...' : 'Create devotional',
+            onPressed: devotionalBusy ? null : createDevotional),
       const SizedBox(height: 24),
       const LumaEyebrow('Ask LUMA'),
       if (messagesBusy) const LinearProgressIndicator(),
@@ -1614,8 +1848,6 @@ class _SermonStudyShellState extends State<SermonStudyShell> {
                   transcript.isEmpty
                       ? 'No transcript is available for this sermon.'
                       : transcript,
-                  maxLines: 8,
-                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontSize: 15, height: 1.45)))),
       const SizedBox(height: 18),
       const LumaEyebrow('Context added by LUMA'),
@@ -1735,6 +1967,16 @@ class _SermonStudyShellState extends State<SermonStudyShell> {
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: const Text('Sermon study'), actions: [
+          if (widget.sermon.status == 'failed')
+            IconButton(
+                tooltip: 'Retry failed sermon',
+                onPressed: retryFailedSermon,
+                icon: const Icon(Icons.refresh)),
+          if (widget.sermon.status == 'failed')
+            IconButton(
+                tooltip: 'Delete failed sermon',
+                onPressed: deleteFailedSermon,
+                icon: const Icon(Icons.delete_outline)),
           IconButton(
               tooltip: 'Share sermon',
               onPressed: () => copyText(context, widget.sermon.title, 'Title'),
@@ -1743,8 +1985,6 @@ class _SermonStudyShellState extends State<SermonStudyShell> {
         body: ListView(
             padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
             children: [
-              const LumaTag('Example study'),
-              const SizedBox(height: 10),
               Text(widget.sermon.title,
                   style: const TextStyle(
                       fontSize: 28,
@@ -1843,6 +2083,7 @@ class _SermonProcessingScreenState extends State<SermonProcessingScreen> {
       final label = sermonProcessingLabel(loaded.status);
       if (label == 'Completed' || label == 'Failed') {
         poller?.cancel();
+        poller = null;
       } else {
         poller ??= Timer.periodic(const Duration(seconds: 5), (_) => load());
       }
@@ -2097,11 +2338,7 @@ class _SermonDetailState extends State<SermonDetail> {
       });
     }
     try {
-      final response = await widget.api.request(
-          '/sermons/${sermon.id}/conversation/messages',
-          method: 'POST',
-          auth: true,
-          body: {'content': text});
+      final response = await widget.api.askSermonQuestion(sermon.id, text);
       final data = dataOf(response);
       if (data is Map && data['answer'] is Map) {
         final answer = SermonMessage.fromJson(

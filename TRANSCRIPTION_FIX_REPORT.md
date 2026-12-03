@@ -1,0 +1,32 @@
+# LUMA transcription fix report — 3 December 2026
+
+## Confirmed causes and fixes
+
+- The standard multipart upload sent `auto_process=true` as text. Laravel's `StoreSermonRequest` validates it with `boolean`, which rejected that value with HTTP 422. The client now sends `1`. Standard and Companion uploads now label audio parts with an explicit MIME type based on the supported file extension. The standard recorder produces mono 16 kHz WAV; Companion uses the same format. The 25 MB file limit remains in place.
+- The failed-sermon delete API already exists at `DELETE /api/v1/sermons/{id}`. `SermonPolicy::delete` checks ownership, the controller removes private media and the record, and `ProcessSermon` releases a reservation if a queued job later finds the record gone. The app now offers Delete on failed library entries and failed detail, with a confirmation dialog and list refresh. Failed detail also offers Retry. No Laravel code was changed or deployed in this task.
+- The app now shows upload progress, server validation details and retry delays. The processing screen polls the server, displays its reported stage or failure, and offers retry. Laravel's `SermonProcessingMonitor` marks stale standard jobs failed after its configured threshold (default 30 minutes). Companion attachment jobs report `queued`, `processing`, `awaiting_review` or `failed`; a lost Companion job can still remain queued indefinitely and needs a backend stale-job monitor.
+- YouTube remains available. Laravel dispatches caption retrieval only with a connected channel account; the free demo account previously reported `connected=false`. The app explains the authorization requirement and suggests a transcript or authorized audio when captions are unavailable. No YouTube media was submitted during this fix.
+
+## Samsung SM-E225F results
+
+The updated debug APK and then the QA-signed release APK were installed on the connected Samsung. The QA release retained the authenticated session and saved data. Account entitlement was checked before extra processing: the free demo account had exhausted its 2/month sermon allowance; the approved premium test account showed `Premium · Active`, sermon use 0/30 before the new tests. No subscription limit was bypassed.
+
+| Path | Observed result | Evidence |
+| --- | --- | --- |
+| Standard existing WAV, premium account | 40.3-second mono WAV uploaded without HTTP 422, reached `Completed`, and displayed the full English transcript. It persisted after force-stop, relaunch, and QA release install. | [processing](artifacts/premium-standard-complete.png), [transcript](artifacts/premium-standard-transcript.png), [QA release library](artifacts/qa-release-library.png) |
+| Standard Samsung microphone, premium account | Controlled English playback was recorded as WAV, uploaded, transcribed, and reached `Completed`. The transcript persisted after relaunch and QA release install. | [microphone form](artifacts/premium-standard-mic-started.png), [transcript](artifacts/premium-standard-mic-transcript.png) |
+| Companion existing WAV, free demo account | File selection, full preview, English language choice, upload, and provider extraction succeeded. Attachment reached `Awaiting Review` with a complete transcript, which persisted after force-stop and relaunch. | [transcript](artifacts/companion-result-current.png), [after restart](artifacts/companion-transcript-after-restart.png) |
+| Companion Samsung microphone, premium account | Record, pause, resume, stop, full preview, upload, and extraction succeeded. Controlled 56-second recording measured average −28 dBFS and peak −3 dBFS. Attachment reached `Awaiting Review`; transcript persisted on QA release. | [paused](artifacts/premium-mic-paused.png), [level](artifacts/premium-mic-controlled-stopped.png), [transcript](artifacts/premium-companion-mic-transcript.png), [QA release](artifacts/qa-release-companion-transcript.png) |
+| Failed sermon deletion | Laravel owner and non-owner deletion tests passed. The free demo account's `Needs attention` filter had no failed records, so physical deletion of a demo record could not be performed. No premium account record was deleted. | Backend `SermonControllerTest.php` owner/non-owner tests; Samsung demo library filter |
+
+## Accuracy comparison
+
+The same known English WAV was used as the reference capture. Its file-upload transcript contains 84 normalized words and no visible repeated sentences. The Companion microphone transcript differs by seven word edits (8.3%) against that file transcript: it says “Aluma” for “Luma” and drops a phrase around “beside still waters.” The standard microphone transcript drops the 12-word sentence beginning “The Lord is my shepherd,” a 14.3% transcript-to-transcript difference. Both still contain the passage, three stated ideas, and closing keywords. These are **comparisons between provider transcripts**, not a verified word error rate against a verbatim source script. The lost phrase shows that microphone capture accuracy still depends on playback level and acoustics; no client-side text duplication was observed in these samples.
+
+## Verification and remaining work
+
+- `flutter analyze`: no issues. `flutter test`: 34 tests passed; targeted multipart MIME tests passed after the final assertion correction.
+- Laravel targeted suite: 31 tests, 125 assertions passed (`SermonControllerTest`, `ProcessSermonTest`, `FetchYoutubeTranscriptTest`). The backend working tree had pre-existing uncommitted changes; this task did not edit or deploy it.
+- Raw release build: `build/app/outputs/flutter-apk/app-release.apk` (unsigned by the existing signing policy). Installed QA release: `build/app/outputs/flutter-apk/app-qa-release.apk`, signed with the Android debug certificate for local device testing only. It is **not a Play upload artifact**.
+- The free demo account currently has no failed sermon to delete. A new failed **demo** record is needed to physically verify the confirmation, DELETE response, media cleanup, and refreshed list. Do not delete a real or premium record for that check.
+- Companion lost-job timeout/retry and a verified source script for exact word error rate remain open. No backend deployment is required for the current mobile upload and delete UI changes. If a Companion stale-job monitor is added later, deploy it only after approval with normal queue-worker restart and Laravel migration/config steps as applicable.
