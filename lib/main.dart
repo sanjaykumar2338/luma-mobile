@@ -19,8 +19,10 @@ import 'core/config.dart';
 import 'core/models.dart';
 import 'core/push_notifications.dart';
 import 'core/subscriptions.dart';
+import 'core/youtube_connection.dart';
 import 'ui/luma_design.dart';
 import 'ui/sermon_companion.dart';
+import 'ui/youtube_connection_card.dart';
 
 const ink = lumaInk;
 const cream = lumaCream;
@@ -1382,6 +1384,8 @@ class _SubmitSermonState extends State<SubmitSermon> {
                 const Text(
                     'YouTube captions require the Google account for the channel that owns the video. If the channel is not connected or captions are unavailable, paste a transcript or upload authorized audio instead.',
                     style: TextStyle(color: lumaMuted, fontSize: 12)),
+                if (url.text.trim().isEmpty || looksLikeYoutubeUrl(url.text))
+                  YoutubeConnectionCard(api: widget.api),
               ])
             else if (mode == 1)
               TextField(
