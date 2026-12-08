@@ -152,13 +152,14 @@ class Sermon {
       required this.sourceType,
       required this.status,
       this.sourceUrl,
+      this.sourceProvider,
       this.error,
       this.transcript,
       this.notes,
       this.createdAt});
   final int id;
   final String title, sourceType, status;
-  final String? sourceUrl, error, transcript, createdAt;
+  final String? sourceUrl, sourceProvider, error, transcript, createdAt;
   final SermonNote? notes;
   factory Sermon.fromJson(Map<String, dynamic> j) => Sermon(
       id: j['id'] as int,
@@ -168,6 +169,7 @@ class Sermon {
       sourceType: textValue(j['source_type']),
       status: textValue(j['processing_status']),
       sourceUrl: j['source_url']?.toString(),
+      sourceProvider: j['source_provider']?.toString(),
       error: j['processing_error']?.toString(),
       transcript: j['transcript']?.toString(),
       notes: j['notes'] is Map

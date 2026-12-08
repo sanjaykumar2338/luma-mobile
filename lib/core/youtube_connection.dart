@@ -4,12 +4,14 @@ class YoutubeConnectionStatus {
   const YoutubeConnectionStatus({
     required this.configured,
     required this.connected,
+    this.captionAiProcessingEnabled = false,
     this.channelId,
     this.channelTitle,
   });
 
   final bool configured;
   final bool connected;
+  final bool captionAiProcessingEnabled;
   final String? channelId;
   final String? channelTitle;
 
@@ -19,6 +21,7 @@ class YoutubeConnectionStatus {
     return YoutubeConnectionStatus(
       configured: json['configured'] == true,
       connected: json['connected'] == true,
+      captionAiProcessingEnabled: json['caption_ai_processing_enabled'] == true,
       channelId: details?['id']?.toString(),
       channelTitle: details?['title']?.toString(),
     );

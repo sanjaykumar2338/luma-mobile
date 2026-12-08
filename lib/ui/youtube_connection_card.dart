@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/api_client.dart';
+import '../core/config.dart';
 import '../core/youtube_connection.dart';
 import 'luma_design.dart';
 
@@ -23,6 +24,7 @@ class YoutubeConnectionCardState extends State<YoutubeConnectionCard>
   String? error;
   String? guidance;
   bool busy = false;
+  bool privacyPolicyAccepted = false;
 
   @override
   void initState() {
@@ -80,6 +82,11 @@ class YoutubeConnectionCardState extends State<YoutubeConnectionCard>
 
   Future<void> openWebsite({bool reconnect = false}) async {
     if (busy) return;
+    if (!privacyPolicyAccepted) {
+      setState(() => error =
+          'Read and accept the Privacy Policy before connecting YouTube.');
+      return;
+    }
     if (reconnect) {
       final confirmed = await showDialog<bool>(
         context: context,
@@ -114,12 +121,16 @@ class YoutubeConnectionCardState extends State<YoutubeConnectionCard>
         }
       }
       final response = await widget.api.request('/mobile/youtube/connection',
-          method: 'POST', auth: true);
-      final authorizationUrl = Uri.tryParse(response['authorization_url']?.toString() ?? '');
+          method: 'POST',
+          auth: true,
+          body: const {'privacy_policy_accepted': true});
+      final authorizationUrl =
+          Uri.tryParse(response['authorization_url']?.toString() ?? '');
       if (authorizationUrl == null ||
           authorizationUrl.scheme != 'https' ||
           authorizationUrl.host != 'accounts.google.com') {
-        throw const ApiException('The server returned an invalid Google authorization URL.');
+        throw const ApiException(
+            'The server returned an invalid Google authorization URL.');
       }
       final opened = await launchUrl(
         authorizationUrl,
@@ -130,7 +141,8 @@ class YoutubeConnectionCardState extends State<YoutubeConnectionCard>
       }
       if (mounted) {
         setState(() {
-          guidance = 'Choose the Google account that owns your video. LUMA will '
+          guidance =
+              'Choose the Google account that owns your video. LUMA will '
               'refresh the channel status when you return.';
         });
       }
@@ -213,9 +225,34 @@ class YoutubeConnectionCardState extends State<YoutubeConnectionCard>
                       : 'No YouTube channel connected.'),
           const SizedBox(height: 8),
           const Text(
-            'The connected Google account must own the video and allow LUMA to download its captions. A saved connection may need renewal if Google access expires.',
+            'The connected Google account must own the video and allow LUMA to download its captions. Retrieved captions are shown as-is; YouTube caption AI features are temporarily unavailable. Manual notes and authorized audio uploads keep their AI features.',
             style: TextStyle(fontSize: 12, color: lumaMuted),
           ),
+          if (status?.configured == true) ...[
+            const SizedBox(height: 10),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              value: privacyPolicyAccepted,
+              onChanged: busy
+                  ? null
+                  : (value) =>
+                      setState(() => privacyPolicyAccepted = value == true),
+              title: const Text(
+                  'I agree to the YouTube data handling described in the Privacy Policy.',
+                  style: TextStyle(fontSize: 12)),
+              controlAffinity: ListTileControlAffinity.leading,
+            ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: () => launchUrl(
+                    Uri.parse(AppConfig.privacyPolicyUrl),
+                    mode: LaunchMode.externalApplication),
+                icon: const Icon(Icons.open_in_new, size: 16),
+                label: const Text('Read Privacy Policy'),
+              ),
+            ),
+          ],
           if (guidance != null) ...[
             const SizedBox(height: 8),
             Text(guidance!, style: const TextStyle(fontSize: 12)),
