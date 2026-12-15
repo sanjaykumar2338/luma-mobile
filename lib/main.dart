@@ -3687,7 +3687,7 @@ class _ReadingPlanDetailState extends State<ReadingPlanDetail> {
           const SizedBox(height: 8),
           const LumaTag('Complete canon'),
           const SizedBox(height: 6),
-          const Text('Bible in 30 Days covers all 66 books and 1,189 chapters.',
+          const Text('This plan covers all 66 books and 1,189 chapters.',
               style: TextStyle(color: lumaMuted)),
         ],
         const SizedBox(height: 16),
