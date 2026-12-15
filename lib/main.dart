@@ -1532,11 +1532,11 @@ class _SermonStudyShellState extends State<SermonStudyShell> {
   bool nextStepSaved = false;
   String? messagesError;
 
-  Future<void> deleteFailedSermon() async {
+  Future<void> deleteSermon() async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Delete failed sermon?'),
+        title: const Text('Delete this sermon?'),
         content: const Text(
             'This permanently removes the sermon, its notes, and its uploaded file.'),
         actions: [
@@ -2015,11 +2015,10 @@ class _SermonStudyShellState extends State<SermonStudyShell> {
                 tooltip: 'Retry sermon',
                 onPressed: retrying ? null : retryFailedSermon,
                 icon: const Icon(Icons.refresh)),
-          if (widget.sermon.status == 'failed')
-            IconButton(
-                tooltip: 'Delete failed sermon',
-                onPressed: deleteFailedSermon,
-                icon: const Icon(Icons.delete_outline)),
+          IconButton(
+              tooltip: 'Delete sermon',
+              onPressed: deleteSermon,
+              icon: const Icon(Icons.delete_outline)),
           IconButton(
               tooltip: 'Share sermon',
               onPressed: () => copyText(context, widget.sermon.title, 'Title'),
