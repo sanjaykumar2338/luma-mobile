@@ -9,6 +9,7 @@ import 'dart:math' as math;
 import 'package:file_picker/file_picker.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter/services.dart';
 import 'package:record/record.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -143,10 +144,13 @@ class LumaApp extends StatefulWidget {
 
 class _LumaAppState extends State<LumaApp> {
   final navigatorKey = GlobalKey<NavigatorState>();
-  late final ApiClient api = ApiClient();
+  late final secureStorage =
+      const FlutterSecureStorage(aOptions: AndroidOptions(resetOnError: true));
+  late final ApiClient api = ApiClient(storage: secureStorage);
   PushNotificationGateway? push;
   late final AuthController auth = AuthController(
       api: api,
+      storage: secureStorage,
       beforeSignOut: () async {
         await push?.unregister();
       })
@@ -422,6 +426,10 @@ class _AuthScreenState extends State<AuthScreen> {
       }
       if (mounted) Navigator.pop(context);
     } on ApiException catch (error) {
+      if (mounted) {
+        showError(context, error);
+      }
+    } catch (error) {
       if (mounted) {
         showError(context, error);
       }

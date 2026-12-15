@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'api_client.dart';
@@ -6,8 +8,10 @@ import 'models.dart';
 class AuthController extends ChangeNotifier {
   AuthController(
       {ApiClient? api, FlutterSecureStorage? storage, this.beforeSignOut})
-      : _api = api ?? ApiClient(storage: storage),
-        _storage = storage ?? const FlutterSecureStorage();
+      : _storage = storage ??
+            const FlutterSecureStorage(
+                aOptions: AndroidOptions(resetOnError: true)),
+        _api = api ?? ApiClient(storage: storage);
   final ApiClient _api;
   final FlutterSecureStorage _storage;
   final Future<void> Function()? beforeSignOut;
@@ -48,11 +52,28 @@ class AuthController extends ChangeNotifier {
 
   Future<void> _authenticate(String path, Map<String, dynamic> body) async {
     error = null;
-    final response = await _api.request(path,
-        method: 'POST', body: {...body, 'device_name': 'luma-flutter'});
-    await _storage.write(
-        key: 'luma_access_token', value: response['token'] as String);
-    user = User.fromJson(response['data'] as Map<String, dynamic>);
+    final response = await _api
+        .request(path,
+            method: 'POST', body: {...body, 'device_name': 'luma-flutter'})
+        .timeout(const Duration(seconds: 20), onTimeout: () {
+      throw const ApiException(
+          'The server could not be reached. Check your connection and try again.');
+    });
+    final token = response['token'];
+    final data = response['data'];
+    if (token is! String || token.isEmpty || data is! Map) {
+      throw const ApiException(
+          'The server returned an invalid sign-in response. Please try again.');
+    }
+    try {
+      await _storage
+          .write(key: 'luma_access_token', value: token)
+          .timeout(const Duration(seconds: 10));
+    } on TimeoutException {
+      throw const ApiException(
+          'Your sign-in could not be saved securely. Please try again.');
+    }
+    user = User.fromJson(data.cast<String, dynamic>());
     notifyListeners();
   }
 
