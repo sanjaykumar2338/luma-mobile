@@ -66,6 +66,17 @@ class ApiClient {
     return mime == null ? null : MediaType.parse(mime);
   }
 
+  MediaType? attachmentContentType(String filePath) {
+    final extension = filePath.split('.').last.toLowerCase();
+    return switch (extension) {
+      'pdf' => MediaType.parse('application/pdf'),
+      'docx' => MediaType.parse(
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document'),
+      'txt' => MediaType.parse('text/plain'),
+      _ => audioContentType(filePath),
+    };
+  }
+
   Future<Map<String, dynamic>> uploadSermon(String filePath,
       {String? title, void Function(int sent, int total)? onProgress}) async {
     final file = File(filePath);
@@ -147,7 +158,8 @@ class ApiClient {
       {required int companionId,
       required String filePath,
       required String kind,
-      String? language}) async {
+      String? language,
+      void Function(int sent, int total)? onProgress}) async {
     final request = http.MultipartRequest(
         'POST',
         Uri.parse(
@@ -159,8 +171,19 @@ class ApiClient {
     if (kind == 'audio' && language != null) {
       request.fields['language'] = language;
     }
-    request.files.add(await http.MultipartFile.fromPath('file', filePath,
-        contentType: audioContentType(filePath)));
+    final file = File(filePath);
+    final length = await file.length();
+    var sent = 0;
+    request.files.add(http.MultipartFile(
+        'file',
+        file.openRead().map((chunk) {
+          sent += chunk.length;
+          onProgress?.call(sent, length);
+          return chunk;
+        }),
+        length,
+        filename: file.uri.pathSegments.last,
+        contentType: attachmentContentType(filePath)));
     final response =
         await _client.send(request).timeout(const Duration(seconds: 90));
     final body = await response.stream.bytesToString();

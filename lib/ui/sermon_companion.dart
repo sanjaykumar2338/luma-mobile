@@ -25,9 +25,41 @@ String? companionAttachmentGuidance(SermonCompanionAttachment attachment) {
   return attachment.processingError;
 }
 
+String companionReviewDraft(SermonCompanion companion) {
+  if (companion.confirmedNotes != null) return companion.confirmedNotes!;
+  return companion.attachments
+      .where((attachment) => attachment.status == 'awaiting_review')
+      .map((attachment) => attachment.extractedText?.trim() ?? '')
+      .where((text) => text.isNotEmpty)
+      .join('\n\n');
+}
+
+bool companionNeedsReview(SermonCompanion companion) =>
+    companion.attachments.any((attachment) =>
+        attachment.status == 'awaiting_review' &&
+        attachment.extractedText?.trim().isNotEmpty == true) &&
+    (companion.confirmedNotes?.trim().isEmpty ?? true);
+
 void companionError(BuildContext context, Object error) =>
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(error.toString())));
+
+Future<bool?> confirmCompanionDelete(BuildContext context, String title) {
+  return showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+            title: const Text('Delete companion?'),
+            content: Text('“$title” and its private uploads will be removed.'),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  child: const Text('Cancel')),
+              FilledButton(
+                  onPressed: () => Navigator.pop(context, true),
+                  child: const Text('Delete'))
+            ],
+          ));
+}
 
 class SermonCompanionHub extends StatefulWidget {
   const SermonCompanionHub({required this.api, super.key});
@@ -103,7 +135,7 @@ class _SermonCompanionHubState extends State<SermonCompanionHub> {
                           fontWeight: FontWeight.w700)),
                   const SizedBox(height: 8),
                   const Text(
-                      'Use written notes, photographs, or a recording you own.',
+                      'Use written notes, photographs, documents, or a recording you own.',
                       style: TextStyle(color: lumaMuted2)),
                   const SizedBox(height: 16),
                   LumaAccentButton(label: 'Create companion', onPressed: create)
@@ -129,7 +161,23 @@ class _SermonCompanionHubState extends State<SermonCompanionHub> {
                         style: const TextStyle(fontWeight: FontWeight.w700)),
                     subtitle: Text(
                         '${companionLabel(item.status)} · ${item.sermonDate ?? 'No date'}'),
-                    trailing: const Icon(Icons.chevron_right),
+                    trailing: PopupMenuButton<String>(
+                        onSelected: (value) async {
+                          if (value != 'delete') return;
+                          final confirmed =
+                              await confirmCompanionDelete(context, item.title);
+                          if (confirmed != true || !mounted) return;
+                          try {
+                            await service.delete(item.id);
+                            await refresh();
+                          } catch (e) {
+                            if (mounted) companionError(context, e);
+                          }
+                        },
+                        itemBuilder: (_) => const [
+                              PopupMenuItem(
+                                  value: 'delete', child: Text('Delete'))
+                            ]),
                     onTap: () async {
                       await Navigator.push(
                           context,
@@ -166,13 +214,16 @@ class _SermonCompanionEditorState extends State<SermonCompanionEditor> {
       text: widget.initial?.scriptureReferences.join(', ') ?? '');
   late final takeaways = TextEditingController(
       text: widget.initial?.keyTakeaways.join('\n') ?? '');
-  late final confirmed =
-      TextEditingController(text: widget.initial?.confirmedNotes ?? '');
+  late final confirmed = TextEditingController(
+      text:
+          widget.initial == null ? '' : companionReviewDraft(widget.initial!));
   final picker = ImagePicker();
   final recorder = AudioRecorder();
   final previewChannel = const MethodChannel('luma/audio_preview');
   final images = <XFile>[];
   String? audioPath;
+  String? documentPath;
+  String? documentName;
   String audioLanguage = 'auto';
   int? savedCompanionId;
   StreamSubscription<Amplitude>? amplitudeSubscription;
@@ -189,6 +240,8 @@ class _SermonCompanionEditorState extends State<SermonCompanionEditor> {
   var quietAccepted = false;
   var recordingOperation = false;
   var busy = false;
+  double? uploadProgress;
+  String? uploadStatus;
   @override
   void initState() {
     super.initState();
@@ -256,6 +309,18 @@ class _SermonCompanionEditorState extends State<SermonCompanionEditor> {
         recordingQuality = quality;
         recordingDuration = Duration.zero;
         quietAccepted = false;
+      });
+    }
+  }
+
+  Future<void> pickDocument() async {
+    final result = await FilePicker.platform.pickFiles(
+        type: FileType.custom, allowedExtensions: ['pdf', 'docx', 'txt']);
+    final file = result?.files.single;
+    if (mounted && file?.path != null) {
+      setState(() {
+        documentPath = file!.path;
+        documentName = file.name;
       });
     }
   }
@@ -468,14 +533,25 @@ class _SermonCompanionEditorState extends State<SermonCompanionEditor> {
               'confirmed_notes': confirmed.text
             });
       savedCompanionId = saved.id;
+      void progress(int sent, int total) {
+        if (mounted) {
+          setState(() {
+            uploadProgress = total == 0 ? null : sent / total;
+            uploadStatus = 'Uploading…';
+          });
+        }
+      }
+
       for (final image in List<XFile>.of(images)) {
-        saved = await service.upload(saved.id, image.path, 'image');
+        saved = await service.upload(saved.id, image.path, 'image',
+            onProgress: progress);
         images.remove(image);
       }
       if (audioPath != null) {
         final uploadedPath = audioPath!;
         saved = await service.upload(saved.id, uploadedPath, 'audio',
-            language: audioLanguage == 'auto' ? null : audioLanguage);
+            language: audioLanguage == 'auto' ? null : audioLanguage,
+            onProgress: progress);
         audioPath = null;
         if (ownRecording) {
           final local = File(uploadedPath);
@@ -483,11 +559,25 @@ class _SermonCompanionEditorState extends State<SermonCompanionEditor> {
           ownRecording = false;
         }
       }
+      if (documentPath != null) {
+        final uploadedPath = documentPath!;
+        if (mounted) setState(() => uploadStatus = 'Uploading document…');
+        saved = await service.upload(saved.id, uploadedPath, 'document',
+            onProgress: progress);
+        documentPath = null;
+        documentName = null;
+      }
       if (mounted) Navigator.pop(context, saved);
     } catch (e) {
       if (mounted) companionError(context, e);
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted) {
+        setState(() {
+          busy = false;
+          uploadProgress = null;
+          uploadStatus = null;
+        });
+      }
     }
   }
 
@@ -510,7 +600,8 @@ class _SermonCompanionEditorState extends State<SermonCompanionEditor> {
       SegmentedButton<int>(segments: const [
         ButtonSegment(value: 0, label: Text('Write notes')),
         ButtonSegment(value: 1, label: Text('Photograph')),
-        ButtonSegment(value: 2, label: Text('Audio'))
+        ButtonSegment(value: 2, label: Text('Audio')),
+        ButtonSegment(value: 3, label: Text('Document'))
       ], selected: {
         mode
       }, onSelectionChanged: (v) => setState(() => mode = v.first)),
@@ -652,12 +743,40 @@ class _SermonCompanionEditorState extends State<SermonCompanionEditor> {
               style: TextStyle(color: lumaMuted))
       ]);
     }
+    if (mode == 3) {
+      children.addAll([
+        OutlinedButton.icon(
+            onPressed: busy ? null : pickDocument,
+            icon: const Icon(Icons.upload_file_outlined),
+            label: const Text('Choose PDF, DOCX or TXT')),
+        if (documentName != null)
+          ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.description_outlined),
+              title: Text(documentName!),
+              subtitle: const Text('Ready for private extraction review'),
+              trailing: IconButton(
+                  onPressed: busy
+                      ? null
+                      : () => setState(() {
+                            documentPath = null;
+                            documentName = null;
+                          }),
+                  icon: const Icon(Icons.delete_outline))),
+      ]);
+    }
     if (widget.initial != null) {
       children.add(field('Corrected extracted/transcribed notes', confirmed,
           maxLines: 8, hint: 'Review backend extraction and correct it here.'));
     }
     children.addAll([
       const SizedBox(height: 12),
+      if (uploadStatus != null) ...[
+        Text(uploadStatus!, style: const TextStyle(color: lumaMuted)),
+        const SizedBox(height: 6),
+        LinearProgressIndicator(value: uploadProgress),
+        const SizedBox(height: 12),
+      ],
       FilledButton(
           onPressed: busy || recording ? null : save,
           child: Text(busy ? 'Saving…' : 'Save companion'))
@@ -820,6 +939,10 @@ class _SermonCompanionDetailState extends State<SermonCompanionDetail> {
   }
 
   Future<void> recap() async {
+    if (companionNeedsReview(companion)) {
+      companionError(context, 'Review and save the extracted text first.');
+      return;
+    }
     setState(() => busy = true);
     try {
       final value = await service.queueRecap(companion.id);
@@ -832,6 +955,10 @@ class _SermonCompanionDetailState extends State<SermonCompanionDetail> {
   }
 
   Future<void> plan(int count) async {
+    if (companionNeedsReview(companion)) {
+      companionError(context, 'Review and save the extracted text first.');
+      return;
+    }
     setState(() => busy = true);
     try {
       await service.queuePlan(companion.id, count);
@@ -842,6 +969,15 @@ class _SermonCompanionDetailState extends State<SermonCompanionDetail> {
     } finally {
       if (mounted) setState(() => busy = false);
     }
+  }
+
+  Future<void> openReview() async {
+    final updated = await Navigator.push<SermonCompanion>(
+        context,
+        MaterialPageRoute(
+            builder: (_) =>
+                SermonCompanionEditor(api: widget.api, initial: companion)));
+    if (updated != null && mounted) setState(() => companion = updated);
   }
 
   Future<void> openPlan(SermonCompanionPlan selected) async {
@@ -859,6 +995,22 @@ class _SermonCompanionDetailState extends State<SermonCompanionDetail> {
   }
 
   Widget recapView() {
+    if (companionNeedsReview(companion)) {
+      return LumaDarkCard(
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const LumaEyebrow('Review required', dark: true),
+        const SizedBox(height: 8),
+        const Text(
+            'Review the extracted text before generating a recap or devotional.',
+            style: TextStyle(color: lumaCream, height: 1.4)),
+        const SizedBox(height: 10),
+        OutlinedButton.icon(
+            onPressed: busy ? null : openReview,
+            icon: const Icon(Icons.rate_review_outlined),
+            label: const Text('Review extracted text'))
+      ]));
+    }
     final data = companion.recap;
     if (data == null) {
       return OutlinedButton.icon(
@@ -988,6 +1140,13 @@ class _SermonCompanionDetailState extends State<SermonCompanionDetail> {
       ]);
   Widget sourceView() =>
       Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (companionNeedsReview(companion))
+          Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: OutlinedButton.icon(
+                  onPressed: busy ? null : openReview,
+                  icon: const Icon(Icons.rate_review_outlined),
+                  label: const Text('Review extracted text'))),
         if (companion.processingError?.isNotEmpty == true &&
             !companion.attachments.any((attachment) =>
                 attachment.kind == 'audio' && attachment.status == 'failed'))
@@ -1046,7 +1205,22 @@ class _SermonCompanionDetailState extends State<SermonCompanionDetail> {
                 setState(() => companion = updated);
               }
             },
-            icon: const Icon(Icons.edit_outlined))
+            icon: const Icon(Icons.edit_outlined)),
+        PopupMenuButton<String>(
+            onSelected: (value) async {
+              if (value != 'delete') return;
+              final confirmed =
+                  await confirmCompanionDelete(context, companion.title);
+              if (confirmed != true || !mounted) return;
+              try {
+                await service.delete(companion.id);
+                if (mounted) Navigator.pop(context, true);
+              } catch (e) {
+                if (mounted) companionError(context, e);
+              }
+            },
+            itemBuilder: (_) =>
+                const [PopupMenuItem(value: 'delete', child: Text('Delete'))])
       ]),
       body: RefreshIndicator(
           onRefresh: refresh,

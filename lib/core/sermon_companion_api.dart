@@ -62,11 +62,21 @@ class SermonCompanionApi {
   }
 
   Future<SermonCompanion> upload(int id, String path, String kind,
-      {String? language}) async {
+      {String? language,
+      void Function(int sent, int total)? onProgress}) async {
     final response = await client.uploadSermonCompanionAttachment(
-        companionId: id, filePath: path, kind: kind, language: language);
+        companionId: id,
+        filePath: path,
+        kind: kind,
+        language: language,
+        onProgress: onProgress);
     return SermonCompanion.fromJson(
         (companionData(response) as Map).cast<String, dynamic>());
+  }
+
+  Future<void> delete(int id) async {
+    await client.request('/sermon-companions/$id',
+        method: 'DELETE', auth: true);
   }
 
   Future<SermonCompanion> queueRecap(int id) async {

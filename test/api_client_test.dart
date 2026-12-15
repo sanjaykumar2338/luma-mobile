@@ -178,6 +178,30 @@ void main() {
     }
   });
 
+  test('uploads documents with the Laravel kind and content type', () async {
+    final file = File('${Directory.systemTemp.path}/luma-notes.pdf');
+    await file.writeAsBytes([1, 2, 3]);
+    String? body;
+    final progress = <int>[];
+    final api = ApiClient(client: MockClient((request) async {
+      body = request.body;
+      return http.Response(jsonEncode({'data': {}}), 201);
+    }));
+    try {
+      await api.uploadSermonCompanionAttachment(
+          companionId: 4,
+          filePath: file.path,
+          kind: 'document',
+          onProgress: (sent, total) => progress.add(sent));
+      expect(body, contains('name="kind"'));
+      expect(body, contains('document'));
+      expect(body, contains('content-type: application/pdf'));
+      expect(progress.last, 3);
+    } finally {
+      await file.delete();
+    }
+  });
+
   test('shows the server retry delay for 429 responses', () async {
     final api = ApiClient(
         client: MockClient((_) async => http.Response(
