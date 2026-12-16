@@ -30,4 +30,13 @@ void main() {
     expect(disconnected.connected, isFalse);
     expect(disconnected.channelTitle, isNull);
   });
+
+  test('honors the backend caption AI feature flag', () {
+    final enabled = YoutubeConnectionStatus.fromJson({
+      'configured': true,
+      'connected': true,
+      'caption_ai_processing_enabled': true,
+    });
+    expect(enabled.captionAiProcessingEnabled, isTrue);
+  });
 }

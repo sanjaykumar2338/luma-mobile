@@ -1538,6 +1538,7 @@ class _SermonStudyShellState extends State<SermonStudyShell> {
   bool devotionalBusy = false;
   bool journalSaved = false;
   bool nextStepSaved = false;
+  bool? youtubeCaptionAiProcessingEnabled;
   String? messagesError;
 
   Future<void> deleteSermon() async {
@@ -1567,13 +1568,39 @@ class _SermonStudyShellState extends State<SermonStudyShell> {
     }
   }
 
-  Future<void> retryFailedSermon() async {
+  bool get isYoutubeSermon =>
+      widget.sermon.sourceProvider == 'youtube' ||
+      (widget.sermon.sourceUrl != null &&
+          looksLikeYoutubeUrl(widget.sermon.sourceUrl!));
+
+  bool get analysisAvailable =>
+      note?.mainIdea.trim().isNotEmpty == true ||
+      note?.summary.trim().isNotEmpty == true ||
+      note?.keyPoints.isNotEmpty == true;
+
+  bool get canRetryAnalysis =>
+      !isYoutubeSermon || youtubeCaptionAiProcessingEnabled == true;
+
+  Future<void> loadYoutubeFeatureFlag() async {
+    if (!isYoutubeSermon) return;
+    try {
+      final status = await loadYoutubeConnection(widget.api);
+      if (mounted) {
+        setState(() => youtubeCaptionAiProcessingEnabled =
+            status.captionAiProcessingEnabled);
+      }
+    } on ApiException {
+      if (mounted) setState(() => youtubeCaptionAiProcessingEnabled = false);
+    }
+  }
+
+  Future<void> retryAnalysis() async {
     if (retrying) return;
-    if (widget.sermon.transcript?.trim().isNotEmpty == true) {
+    if (!canRetryAnalysis) {
       showError(
           context,
           const ApiException(
-              'This retrieved caption is too short for notes. Add a fuller transcript or authorized audio.'));
+              'AI analysis is unavailable for retrieved YouTube captions. Use authorized notes or audio instead.'));
       return;
     }
     setState(() => retrying = true);
@@ -1601,6 +1628,7 @@ class _SermonStudyShellState extends State<SermonStudyShell> {
   void initState() {
     super.initState();
     loadMessages();
+    loadYoutubeFeatureFlag();
     journal.addListener(scheduleJournalSave);
   }
 
@@ -1802,12 +1830,35 @@ class _SermonStudyShellState extends State<SermonStudyShell> {
                     height: 1.35,
                     fontWeight: FontWeight.w600)))
       ])),
+      if (!analysisAvailable && canRetryAnalysis) ...[
+        const SizedBox(height: 12),
+        OutlinedButton.icon(
+            onPressed: retrying ? null : retryAnalysis,
+            icon: const Icon(Icons.refresh),
+            label: const Text('Retry analysis')),
+      ],
+      if (isYoutubeSermon && !canRetryAnalysis)
+        const Padding(
+            padding: EdgeInsets.only(top: 12),
+            child: Text(
+                'AI analysis is unavailable for retrieved YouTube captions. Use authorized notes or audio instead.')),
       const SizedBox(height: 24),
       const LumaEyebrow('Key points'),
       const SizedBox(height: 8),
       if (note?.keyPoints.isNotEmpty != true)
         const Text('Key points will appear when processing is complete.'),
       ...keyPointWidgets(),
+      if (references().isNotEmpty) ...[
+        const SizedBox(height: 18),
+        const LumaEyebrow('Scripture references'),
+        const SizedBox(height: 8),
+        ...references().map((reference) => Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+                onPressed: () => openReference(reference),
+                icon: const Icon(Icons.menu_book_outlined, size: 18),
+                label: Text(reference)))),
+      ],
       const SizedBox(height: 18),
       if (widget.sermon.status == 'completed')
         LumaAccentButton(
@@ -2017,11 +2068,13 @@ class _SermonStudyShellState extends State<SermonStudyShell> {
               tooltip: 'Refresh sermon',
               onPressed: widget.onRefresh,
               icon: const Icon(Icons.refresh)),
-          if (widget.sermon.status == 'failed' ||
-              widget.sermon.status == 'awaiting_transcript')
+          if ((widget.sermon.status == 'failed' ||
+                  widget.sermon.status == 'awaiting_transcript' ||
+                  !analysisAvailable) &&
+              canRetryAnalysis)
             IconButton(
-                tooltip: 'Retry sermon',
-                onPressed: retrying ? null : retryFailedSermon,
+                tooltip: 'Retry analysis',
+                onPressed: retrying ? null : retryAnalysis,
                 icon: const Icon(Icons.refresh)),
           IconButton(
               tooltip: 'Delete sermon',
@@ -2072,14 +2125,12 @@ class _SermonStudyShellState extends State<SermonStudyShell> {
                               if ((widget.sermon.status == 'failed' ||
                                       widget.sermon.status ==
                                           'awaiting_transcript') &&
-                                  widget.sermon.transcript?.trim().isNotEmpty !=
-                                      true) ...[
+                                  canRetryAnalysis) ...[
                                 const SizedBox(height: 12),
                                 OutlinedButton.icon(
-                                    onPressed:
-                                        retrying ? null : retryFailedSermon,
+                                    onPressed: retrying ? null : retryAnalysis,
                                     icon: const Icon(Icons.refresh),
-                                    label: const Text('Retry this sermon')),
+                                    label: const Text('Retry analysis')),
                               ]
                             ]))),
                 const SizedBox(height: 18),
@@ -2142,6 +2193,7 @@ class _SermonProcessingScreenState extends State<SermonProcessingScreen> {
   Timer? poller;
   String? error;
   bool busy = true;
+  bool? youtubeCaptionAiProcessingEnabled;
 
   @override
   void initState() {
@@ -2164,6 +2216,14 @@ class _SermonProcessingScreenState extends State<SermonProcessingScreen> {
         throw const ApiException('The sermon status response was invalid.');
       }
       final loaded = Sermon.fromJson(data.cast<String, dynamic>());
+      if (loaded.sourceProvider == 'youtube') {
+        try {
+          final status = await loadYoutubeConnection(widget.api);
+          youtubeCaptionAiProcessingEnabled = status.captionAiProcessingEnabled;
+        } on ApiException {
+          youtubeCaptionAiProcessingEnabled = false;
+        }
+      }
       if (!mounted) return;
       setState(() {
         sermon = loaded;
@@ -2172,7 +2232,8 @@ class _SermonProcessingScreenState extends State<SermonProcessingScreen> {
       });
       final label = sermonProcessingLabel(loaded.status);
       final providerCaption = loaded.sourceProvider == 'youtube' &&
-          loaded.transcript?.trim().isNotEmpty == true;
+          loaded.transcript?.trim().isNotEmpty == true &&
+          youtubeCaptionAiProcessingEnabled != true;
       if (label == 'Completed' ||
           providerCaption ||
           label == 'Failed' ||
@@ -2279,7 +2340,8 @@ class _SermonProcessingScreenState extends State<SermonProcessingScreen> {
                           style: const TextStyle(color: cream, height: 1.4))
                   ])),
               if (sermon?.transcript?.trim().isNotEmpty == true &&
-                  sermon?.sourceProvider == 'youtube')
+                  sermon?.sourceProvider == 'youtube' &&
+                  youtubeCaptionAiProcessingEnabled != true)
                 const Padding(
                     padding: EdgeInsets.only(top: 12),
                     child: Text(
@@ -2291,7 +2353,8 @@ class _SermonProcessingScreenState extends State<SermonProcessingScreen> {
                 YoutubeConnectionCard(api: widget.api),
               if (sermon?.transcript?.trim().isNotEmpty == true &&
                   (label != 'Completed' ||
-                      sermon?.sourceProvider == 'youtube')) ...[
+                      (sermon?.sourceProvider == 'youtube' &&
+                          youtubeCaptionAiProcessingEnabled != true))) ...[
                 const SizedBox(height: 12),
                 const Text('Retrieved transcript',
                     style: TextStyle(fontWeight: FontWeight.w700)),
@@ -2321,10 +2384,11 @@ class _SermonProcessingScreenState extends State<SermonProcessingScreen> {
               if (label == 'Failed' || label == 'Awaiting transcript')
                 LumaFooterCta(
                     label: 'Retry this sermon',
-                    onPressed:
-                        busy || sermon?.transcript?.trim().isNotEmpty == true
-                            ? null
-                            : retry),
+                    onPressed: busy ||
+                            (sermon?.sourceProvider == 'youtube' &&
+                                youtubeCaptionAiProcessingEnabled != true)
+                        ? null
+                        : retry),
               if (label != 'Completed')
                 OutlinedButton(
                     onPressed: load, child: const Text('Refresh status'))
