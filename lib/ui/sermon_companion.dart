@@ -25,6 +25,14 @@ String? companionAttachmentGuidance(SermonCompanionAttachment attachment) {
   return attachment.processingError;
 }
 
+const companionUnsupportedPagesMessage =
+    'Apple Pages files are not supported yet. Export this document as PDF or DOCX in Pages, then choose the exported file.';
+
+bool isSupportedCompanionDocument(String path) {
+  final extension = path.split('.').last.toLowerCase();
+  return extension == 'pdf' || extension == 'docx' || extension == 'txt';
+}
+
 String companionReviewDraft(SermonCompanion companion) {
   if (companion.confirmedNotes != null) return companion.confirmedNotes!;
   return companion.attachments
@@ -315,11 +323,16 @@ class _SermonCompanionEditorState extends State<SermonCompanionEditor> {
 
   Future<void> pickDocument() async {
     final result = await FilePicker.platform.pickFiles(
-        type: FileType.custom, allowedExtensions: ['pdf', 'docx', 'txt']);
+        type: FileType.custom,
+        allowedExtensions: ['pdf', 'docx', 'txt', 'pages']);
     final file = result?.files.single;
     if (mounted && file?.path != null) {
+      if (!isSupportedCompanionDocument(file!.path!)) {
+        companionError(context, companionUnsupportedPagesMessage);
+        return;
+      }
       setState(() {
-        documentPath = file!.path;
+        documentPath = file.path;
         documentName = file.name;
       });
     }
@@ -469,6 +482,10 @@ class _SermonCompanionEditorState extends State<SermonCompanionEditor> {
 
   Future<void> save() async {
     if (busy) return;
+    if (documentPath != null && !isSupportedCompanionDocument(documentPath!)) {
+      companionError(context, companionUnsupportedPagesMessage);
+      return;
+    }
     if (title.text.trim().isEmpty) {
       companionError(context, 'Add a sermon title first.');
       return;

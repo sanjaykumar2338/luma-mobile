@@ -3,6 +3,18 @@ import 'package:luma_mobile/core/sermon_companion_models.dart';
 import 'package:luma_mobile/ui/sermon_companion.dart';
 
 void main() {
+  test('rejects native Apple Pages files before upload', () {
+    expect(isSupportedCompanionDocument('notes.pages'), isFalse);
+    expect(isSupportedCompanionDocument('notes.PAGES'), isFalse);
+    expect(companionUnsupportedPagesMessage, contains('PDF or DOCX'));
+  });
+
+  test('keeps supported document formats available', () {
+    expect(isSupportedCompanionDocument('notes.pdf'), isTrue);
+    expect(isSupportedCompanionDocument('notes.docx'), isTrue);
+    expect(isSupportedCompanionDocument('notes.txt'), isTrue);
+  });
+
   test('parses queued companion resources without inventing content', () {
     final companion = SermonCompanion.fromJson({
       'id': 4,
