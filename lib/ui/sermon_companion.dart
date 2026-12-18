@@ -323,8 +323,9 @@ class _SermonCompanionEditorState extends State<SermonCompanionEditor> {
 
   Future<void> pickDocument() async {
     final result = await FilePicker.platform.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: ['pdf', 'docx', 'txt', 'pages']);
+        // Android may classify a Pages package as a ZIP, so a custom MIME
+        // filter hides it before we can show the unsupported-format guidance.
+        type: FileType.any);
     final file = result?.files.single;
     if (mounted && file?.path != null) {
       if (!isSupportedCompanionDocument(file!.path!)) {
@@ -765,7 +766,7 @@ class _SermonCompanionEditorState extends State<SermonCompanionEditor> {
         OutlinedButton.icon(
             onPressed: busy ? null : pickDocument,
             icon: const Icon(Icons.upload_file_outlined),
-            label: const Text('Choose PDF, DOCX or TXT')),
+            label: const Text('Choose a document')),
         if (documentName != null)
           ListTile(
               contentPadding: EdgeInsets.zero,
