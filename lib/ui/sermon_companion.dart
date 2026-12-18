@@ -27,6 +27,8 @@ String? companionAttachmentGuidance(SermonCompanionAttachment attachment) {
 
 const companionUnsupportedPagesMessage =
     'Apple Pages files are not supported yet. Export this document as PDF or DOCX in Pages, then choose the exported file.';
+const companionDocumentUploadGuidance =
+    'Supported formats: PDF, Word (.docx), and TXT. Apple Pages documents must be exported as PDF or Word first.';
 
 bool isSupportedCompanionDocument(String path) {
   final extension = path.split('.').last.toLowerCase();
@@ -763,6 +765,9 @@ class _SermonCompanionEditorState extends State<SermonCompanionEditor> {
     }
     if (mode == 3) {
       children.addAll([
+        const Text(companionDocumentUploadGuidance,
+            style: TextStyle(color: lumaMuted, height: 1.4)),
+        const SizedBox(height: 12),
         OutlinedButton.icon(
             onPressed: busy ? null : pickDocument,
             icon: const Icon(Icons.upload_file_outlined),

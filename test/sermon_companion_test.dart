@@ -7,6 +7,8 @@ void main() {
     expect(isSupportedCompanionDocument('notes.pages'), isFalse);
     expect(isSupportedCompanionDocument('notes.PAGES'), isFalse);
     expect(companionUnsupportedPagesMessage, contains('PDF or DOCX'));
+    expect(companionDocumentUploadGuidance,
+        'Supported formats: PDF, Word (.docx), and TXT. Apple Pages documents must be exported as PDF or Word first.');
   });
 
   test('keeps supported document formats available', () {
